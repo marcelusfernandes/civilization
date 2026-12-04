@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canGenerateSimulationReport, shouldStartSimulation } from '../src/components/simulationRun.js'
+import { canGenerateSimulationReport, graphActivity, shouldStartSimulation } from '../src/components/simulationRun.js'
+
+test('the graph hint requires an active writer and a confirmed positive backlog', () => {
+  for (const runner_status of ['idle', 'starting', 'paused', 'stopped', 'completed', 'failed']) {
+    assert.equal(graphActivity({ runner_status, graph_sync: { pending: 2 } }), null)
+  }
+  for (const runner_status of ['running', 'stopping']) {
+    assert.equal(graphActivity({ runner_status, graph_memory_incomplete: true }), null)
+    for (const pending of [0, -1, 0.5, null, undefined, '2']) {
+      assert.equal(graphActivity({ runner_status, graph_sync: { pending } }), null)
+    }
+    assert.deepEqual(graphActivity({ runner_status, graph_sync: { pending: 2 } }), {
+      live: runner_status === 'running', pending: 2
+    })
+  }
+})
 
 test('reopening a run only starts a new simulation when no run exists', () => {
   assert.equal(shouldStartSimulation({ runner_status: 'idle' }), true)

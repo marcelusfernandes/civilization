@@ -335,7 +335,7 @@
     "refreshGraph": "Refresh Graph",
     "graphMemoryRealtime": "Saving simulation activity to the project graph",
     "realtimeUpdating": "Updating the Neo4j project graph…",
-    "pendingContentHint": "Some content is still processing. Consider refreshing the graph manually later.",
+    "pendingContentHint": "Saving actions to the graph · {count} pending",
     "nodeDetails": "Node Details",
     "relationship": "Relationship",
     "graphDataLoading": "Loading graph data...",

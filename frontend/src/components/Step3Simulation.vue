@@ -327,7 +327,7 @@ import {
   getRunStatusDetail
 } from '../api/simulation'
 import { generateReport } from '../api/report'
-import { canGenerateSimulationReport, shouldStartSimulation } from './simulationRun.js'
+import { canGenerateSimulationReport, graphActivity, shouldStartSimulation } from './simulationRun.js'
 
 const { t } = useI18n()
 
@@ -344,7 +344,7 @@ const props = defineProps({
   systemLogs: Array
 })
 
-const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status'])
+const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status', 'graph-activity'])
 
 const router = useRouter()
 
@@ -505,6 +505,7 @@ const activeRunStatuses = ['starting', 'running', 'paused', 'stopping']
 const applyRunStatus = (data) => {
   const previousStatus = runStatus.value.runner_status
   runStatus.value = data
+  emit('graph-activity', graphActivity(data))
 
   // 分别检测各平台的轮次变化并输出日志
   if (data.twitter_current_round > prevTwitterRound.value) {

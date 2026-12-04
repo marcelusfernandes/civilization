@@ -335,7 +335,7 @@
     "refreshGraph": "刷新图谱",
     "graphMemoryRealtime": "正在将模拟活动保存到项目图谱",
     "realtimeUpdating": "正在更新 Neo4j 中的项目图谱…",
-    "pendingContentHint": "还有少量内容处理中，建议稍后手动刷新图谱",
+    "pendingContentHint": "正在将模拟活动保存到图谱，剩余 {count} 条",
     "nodeDetails": "Node Details",
     "relationship": "Relationship",
     "graphDataLoading": "图谱数据加载中...",

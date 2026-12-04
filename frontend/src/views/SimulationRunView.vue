@@ -43,7 +43,8 @@
           :graphData="graphData"
           :loading="graphLoading"
           :currentPhase="3"
-          :isSimulating="isUpdatingGraph"
+          :isSimulating="isUpdatingGraph && !!activity?.live"
+          :pendingActions="isUpdatingGraph && activity && !activity.live ? activity.pending : 0"
           @refresh="refreshGraph"
           @toggle-maximize="toggleMaximize('graph')"
         />
@@ -63,6 +64,7 @@
           @next-step="handleNextStep"
           @add-log="addLog"
           @update-status="updateStatus"
+          @graph-activity="activity = $event"
         />
       </div>
     </main>
@@ -100,6 +102,7 @@ const minutesPerRound = ref(30) // 默认每轮30分钟
 const projectData = ref(null)
 const graphData = ref(null)
 const graphLoading = ref(false)
+const activity = ref(null)
 const systemLogs = ref([])
 const currentStatus = ref('processing') // processing | completed | error
 
