@@ -45,7 +45,7 @@ All five opt-in scenarios passed with zero skips, errors, or failures in 237.77 
 
 ### OASIS execution and activity persistence
 
-The installed OASIS parallel runner executed one round on both platforms. Configured deterministic posts were matched across SQLite traces, UTC action logs, and durable Graphiti episodes. The run also verified the close-environment IPC acknowledgement and stopped environment. The real OASIS engines were exercised; scripted activity emission was used only for injected failure cases.
+The installed OASIS parallel runner executed a dedicated one-round run on both platforms. Configured deterministic posts were matched across SQLite traces, UTC action logs, and durable Graphiti episodes. The run also verified the close-environment IPC acknowledgement and stopped environment. This dedicated run exercised the installed OASIS engines. The separate browser and synthetic workflow paths use a controlled activity emitter for their simulated posts and failure cases; those paths do not claim another installed-engine run.
 
 ### Browser walkthrough
 
