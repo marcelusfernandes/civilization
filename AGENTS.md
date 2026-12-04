@@ -12,7 +12,13 @@ This repo uses the **Relentless** agent plugin. Do **not** vendor plugin `agents
 ## Enabled layers
 - merge: Pin approval to the SHA, then `merge-if-ready`. A `merge:auto` label has no effect while this layer is off.
 - review: Isolated reviewer subagent, then `apply-review-verdict`. Round 2 reads the latest verdict.
+- qa: Spawn qa before review and post the report with `fill-qa-section.sh`.
+- worktrees: One writer per worktree (`worktree-create`).
+- decisions: ADRs stay proposed until `human:decided`, then rewrite `## Decision` and append `log.jsonl`.
+- templates: Missing issue and PR forms may be added. Existing forms stay.
 - ci: `.github/workflows/relentless-ci.yml` is generated only when the repo has no CI workflow yet.
+- githooks: `.relentless/githooks` refuses commits and pushes on main or master, and non-fast-forward pushes.
+- docs: At milestone close the documenter runs `write-status-snapshot`.
 
 ## Labels
 - Exactly one `state:*` (swap with `set-state.sh`)

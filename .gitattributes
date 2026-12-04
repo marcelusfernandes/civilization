@@ -3,3 +3,4 @@ scripts/fetch_star_count.py text eol=lf
 .github/star-history/history.json text eol=lf
 static/image/star-history-*.svg text eol=lf
 .relentless/codex-hook.sh text eol=lf
+.relentless/githooks/* text eol=lf

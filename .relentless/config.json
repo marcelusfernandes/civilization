@@ -26,12 +26,12 @@
   "layers": {
     "merge": true,
     "review": true,
-    "qa": false,
-    "worktrees": false,
-    "decisions": false,
-    "templates": false,
+    "qa": true,
+    "worktrees": true,
+    "decisions": true,
+    "templates": true,
     "ci": true,
-    "githooks": false,
-    "docs": false
+    "githooks": true,
+    "docs": true
   }
 }
