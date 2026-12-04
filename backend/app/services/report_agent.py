@@ -13,6 +13,9 @@ import os
 import json
 import time
 import re
+import tempfile
+from pathlib import Path
+from threading import Lock
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1952,6 +1955,34 @@ class ReportManager:
     
     # 报告存储目录
     REPORTS_DIR = os.path.join(Config.UPLOAD_FOLDER, 'reports')
+    _json_lock = Lock()
+
+    @classmethod
+    def _write_json(cls, path: str, data: Dict[str, Any]) -> None:
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False,
+            ) as stream:
+                temporary_path = Path(stream.name)
+                json.dump(data, stream, ensure_ascii=False, indent=2)
+            # Windows can deny replacement while another thread holds the file open.
+            with cls._json_lock:
+                os.replace(temporary_path, path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    @classmethod
+    def _read_json(cls, path: str) -> Optional[Dict[str, Any]]:
+        with cls._json_lock:
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    text = stream.read()
+            except FileNotFoundError:
+                return None
+        return json.loads(text)
+
     
     @classmethod
     def _ensure_reports_dir(cls):
@@ -2137,8 +2168,7 @@ class ReportManager:
         """
         cls._ensure_report_folder(report_id)
         
-        with open(cls._get_outline_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(outline.to_dict(), f, ensure_ascii=False, indent=2)
+        cls._write_json(cls._get_outline_path(report_id), outline.to_dict())
         
         logger.info(t('report.outlineSaved', reportId=report_id))
     
@@ -2273,19 +2303,12 @@ class ReportManager:
             "updated_at": datetime.now().isoformat()
         }
         
-        with open(cls._get_progress_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(progress_data, f, ensure_ascii=False, indent=2)
+        cls._write_json(cls._get_progress_path(report_id), progress_data)
     
     @classmethod
     def get_progress(cls, report_id: str) -> Optional[Dict[str, Any]]:
         """获取报告生成进度"""
-        path = cls._get_progress_path(report_id)
-        
-        if not os.path.exists(path):
-            return None
-        
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return cls._read_json(cls._get_progress_path(report_id))
     
     @classmethod
     def get_generated_sections(cls, report_id: str) -> List[Dict[str, Any]]:
@@ -2479,10 +2502,6 @@ class ReportManager:
         """保存报告元信息和完整报告"""
         cls._ensure_report_folder(report.report_id)
         
-        # 保存元信息JSON
-        with open(cls._get_report_path(report.report_id), 'w', encoding='utf-8') as f:
-            json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
-        
         # 保存大纲
         if report.outline:
             cls.save_outline(report.report_id, report.outline)
@@ -2491,26 +2510,20 @@ class ReportManager:
         if report.markdown_content:
             with open(cls._get_report_markdown_path(report.report_id), 'w', encoding='utf-8') as f:
                 f.write(report.markdown_content)
-        
+
+        cls._write_json(cls._get_report_path(report.report_id), report.to_dict())
         logger.info(t('report.reportSaved', reportId=report.report_id))
     
     @classmethod
     def get_report(cls, report_id: str) -> Optional[Report]:
         """获取报告"""
-        path = cls._get_report_path(report_id)
-        
-        if not os.path.exists(path):
-            # 兼容旧格式：检查直接存储在reports目录下的文件
-            old_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
-            if os.path.exists(old_path):
-                path = old_path
-            else:
+        data = cls._read_json(cls._get_report_path(report_id))
+        if data is None:
+            # Older reports stored their JSON directly in the reports directory.
+            data = cls._read_json(os.path.join(cls.REPORTS_DIR, f"{report_id}.json"))
+            if data is None:
                 return None
-        
-        with open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        # 重建Report对象
+
         outline = None
         if data.get('outline'):
             outline_data = data['outline']
