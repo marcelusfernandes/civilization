@@ -1,0 +1,155 @@
+"""Loopback-only Civilization servers for a disposable synthetic graph walkthrough."""
+
+import argparse
+import asyncio
+from copy import deepcopy
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+ONTOLOGY = {
+    "entity_types": [
+        {"name": "Person", "description": "Individual", "attributes": [
+            {"name": "role", "type": "text", "description": "Research role"},
+        ]},
+        {"name": "Organization", "description": "Organization", "attributes": [
+            {"name": "sector", "type": "text", "description": "Research sector"},
+        ]},
+    ],
+    "edge_types": [{
+        "name": "COLLABORATES_WITH",
+        "description": "Research collaboration",
+        "source_targets": [{"source": "Person", "target": "Organization"}],
+        "attributes": [{"name": "capacity", "type": "text", "description": "Capacity"}],
+    }],
+    "analysis_summary": "Synthetic collaboration fixture.",
+}
+
+
+def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
+    sys.path.insert(0, str(ROOT / "backend"))
+    os.environ.update(
+        GRAPH_PROVIDER="graphiti",
+        GRAPH_SERVICE_URL=f"http://127.0.0.1:{service_port}",
+        GRAPH_SERVICE_TOKEN="",
+        GRAPH_SERVICE_TOKEN_FILE=str(token_file),
+        LLM_API_KEY="synthetic",
+        LLM_BASE_URL="http://127.0.0.1:1",
+        FLASK_DEBUG="false",
+    )
+    for name in ("ZEP_API_KEY", "ZEP_API_URL"):
+        os.environ.pop(name, None)
+
+    from app import create_app
+    from app.config import Config
+    from app.models.project import ProjectManager
+    from app.utils import zep
+    from app.utils.llm_client import LLMClient
+
+    def reject_zep(*args, **kwargs):
+        with (state / "zep-attempts.txt").open("a", encoding="utf-8") as log:
+            log.write("Unexpected Zep client creation\n")
+        raise AssertionError("Zep must not be used by the local fixture")
+
+    zep.get_zep_client = reject_zep
+    zep._cached_zep_client = reject_zep
+
+    from app.services.simulation_manager import SimulationManager
+    from app.services.simulation_runner import SimulationRunner
+    LLMClient.chat_json = lambda self, *args, **kwargs: deepcopy(ONTOLOGY)
+    ProjectManager.PROJECTS_DIR = str(state / "projects")
+    SimulationManager.SIMULATION_DATA_DIR = str(state / "simulations")
+    SimulationRunner.RUN_STATE_DIR = str(state / "simulations")
+    if Config.ZEP_API_KEY is not None or Config.validate():
+        raise RuntimeError(f"Invalid fixture configuration: {Config.validate()}")
+    create_app().run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)
+
+
+def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, token_file: Path):
+    sys.path[:0] = [str(ROOT / "graph-service"), str(ROOT / "graph-service" / "tests")]
+    os.environ["GRAPHITI_TELEMETRY_ENABLED"] = "false"
+
+    import uvicorn
+    from starlette.responses import JSONResponse
+    from test_ingestion_neo4j import ExtractionClient, FixedEmbedder
+
+    from civilization_graph import ingestion
+    from civilization_graph.runtime import GraphRuntime, create_graph
+    from civilization_graph.server import create_app
+    from civilization_graph.settings import Settings
+
+    settings = Settings.from_env({
+        "GRAPH_NEO4J_URI": bolt_uri,
+        "GRAPH_NEO4J_PASSWORD_FILE": str(password_file),
+        "GRAPH_SERVICE_TOKEN_FILE": str(token_file),
+        "GRAPH_GENERATION_BASE_URL": "http://127.0.0.1:1/v1",
+        "GRAPH_GENERATION_API_KEY": "synthetic",
+        "GRAPH_GENERATION_MODEL": "synthetic-generation",
+        "GRAPH_EMBEDDING_BASE_URL": "http://127.0.0.1:1/v1",
+        "GRAPH_EMBEDDING_API_KEY": "synthetic",
+        "GRAPH_EMBEDDING_MODEL": "synthetic-embedding",
+        "GRAPH_EMBEDDING_DIMENSIONS": "1024",
+    })
+
+    def factory(settings, resources):
+        graph = create_graph(settings, resources)
+        graph.clients.llm_client = ExtractionClient()
+        graph.clients.embedder = FixedEmbedder()
+        return graph
+
+    original_append = ingestion.append
+
+    async def controlled_append(project, payload):
+        fail_once = state / "fail-next-append"
+        if fail_once.exists():
+            fail_once.unlink()
+            raise TimeoutError("Synthetic append timeout")
+        pause = state / "pause-second-append"
+        if payload["index"] == 1 and pause.exists():
+            (state / "second-append-reached").touch()
+            while pause.exists():
+                await asyncio.sleep(0.1)
+        return await original_append(project, payload)
+
+    ingestion.OPERATIONS["append"] = controlled_append
+    runtime = GraphRuntime(settings, factory)
+    app = create_app(settings, runtime)
+
+    async def episodes(request):
+        project = runtime.for_project(request.path_params["graph_id"])
+        rows, _, _ = await project.graph.driver.execute_query(
+            "MATCH (e:Episodic {group_id: $group}) RETURN e.uuid AS uuid, e.content AS content",
+            group=project.group_id,
+        )
+        return JSONResponse([dict(row) for row in rows])
+
+    app.add_route("/fixture/episodes/{graph_id}", episodes)
+    uvicorn.run(app, host="127.0.0.1", port=port)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("component", choices=["backend", "service"])
+    parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--service-port", type=int, default=18000)
+    parser.add_argument("--bolt-uri", default="bolt://127.0.0.1:17687")
+    parser.add_argument("--password-file", type=Path, default=ROOT / ".neo4j-password")
+    parser.add_argument("--token-file", type=Path, default=ROOT / ".graph-service-token")
+    args = parser.parse_args()
+    if any((ROOT / name).exists() for name in (".env", "backend/.env", ".graph-service.env")):
+        parser.error("Use a disposable worktree without application or graph runtime env files.")
+    state = args.state.resolve()
+    state.mkdir(parents=True, exist_ok=True)
+    # The application config otherwise searches parent directories for .env.
+    os.environ["PYTHON_DOTENV_DISABLED"] = "true"
+    token_file = args.token_file.resolve()
+    if args.component == "backend":
+        serve_backend(args.port, args.service_port, state, token_file)
+    else:
+        serve_graph(args.port, state, args.bolt_uri, args.password_file.resolve(), token_file)
+
+
+if __name__ == "__main__":
+    main()

@@ -125,6 +125,11 @@
             {{ $t('step1.graphRagDesc') }}
           </p>
           
+          <p v-if="buildError" class="description" role="alert">{{ buildError }}</p>
+          <button v-if="buildError" class="action-btn" @click="$emit('retry-build')">
+            {{ $t('step1.retryBuild') }}
+          </button>
+
           <!-- Stats Cards -->
           <div class="stats-grid">
             <div class="stat-card">
@@ -151,14 +156,20 @@
             <span class="step-title">{{ $t('step1.buildComplete') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="currentPhase >= 2" class="badge accent">{{ $t('step1.inProgress') }}</span>
+            <span v-if="currentPhase >= 2 && projectData?.graph_provider === 'graphiti'" class="badge success">
+              {{ $t('step1.ontologyCompleted') }}
+            </span>
+            <span v-else-if="currentPhase >= 2" class="badge accent">{{ $t('step1.inProgress') }}</span>
           </div>
         </div>
         
         <div class="card-content">
-          <p class="api-note">POST /api/simulation/create</p>
-          <p class="description">{{ $t('step1.buildCompleteDesc') }}</p>
-          <button 
+          <p v-if="projectData?.graph_provider === 'graphiti'" class="description">
+            {{ $t('step1.localSimulationUnavailable') }}
+          </p>
+          <p v-else class="description">{{ $t('step1.buildCompleteDesc') }}</p>
+          <button
+            v-if="projectData?.graph_provider !== 'graphiti'"
             class="action-btn" 
             :disabled="currentPhase < 2 || creatingSimulation"
             @click="handleEnterEnvSetup"
@@ -200,11 +211,12 @@ const props = defineProps({
   projectData: Object,
   ontologyProgress: Object,
   buildProgress: Object,
+  buildError: String,
   graphData: Object,
   systemLogs: { type: Array, default: () => [] }
 })
 
-defineEmits(['next-step'])
+defineEmits(['next-step', 'retry-build'])
 
 const selectedOntologyItem = ref(null)
 const logContent = ref(null)

@@ -189,6 +189,7 @@ def test_typed_ingestion_recovers_from_failure_and_ambiguous_commit(real_runtime
                 "e.source AS source, e.valid_at AS event_time, e.created_at AS created_at",
                 group=project.group_id,
             )
+            assert len(episodes) == len(chunks)
             assert {row["uuid"] for row in episodes} == {replay["episode_uuid"], committed["episode_uuid"]}
             assert {row["content"] for row in episodes} == set(chunks)
             assert all(row["description"] == SOURCE and row["source"] == "text" for row in episodes)

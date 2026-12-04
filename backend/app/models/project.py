@@ -7,6 +7,9 @@ import os
 import json
 import uuid
 import shutil
+import tempfile
+import threading
+from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from enum import Enum
@@ -53,6 +56,7 @@ class Project:
     
     # 错误信息
     error: Optional[str] = None
+    graph_provider: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -73,6 +77,7 @@ class Project:
             "simulation_requirement": self.simulation_requirement,
             "chunk_size": self.chunk_size,
             "chunk_overlap": self.chunk_overlap,
+            "graph_provider": self.graph_provider,
             "error": self.error
         }
     
@@ -100,7 +105,8 @@ class Project:
             simulation_requirement=data.get('simulation_requirement'),
             chunk_size=data.get('chunk_size', 500),
             chunk_overlap=data.get('chunk_overlap', 50),
-            error=data.get('error')
+            error=data.get('error'),
+            graph_provider=data.get('graph_provider')
         )
 
 
@@ -109,6 +115,7 @@ class ProjectManager:
     
     # 项目存储根目录
     PROJECTS_DIR = os.path.join(Config.UPLOAD_FOLDER, 'projects')
+    _metadata_lock = threading.Lock()
     
     @classmethod
     def _ensure_projects_dir(cls):
@@ -176,8 +183,18 @@ class ProjectManager:
         project.updated_at = datetime.now().isoformat()
         meta_path = cls._get_project_meta_path(project.project_id)
         
-        with open(meta_path, 'w', encoding='utf-8') as f:
-            json.dump(project.to_dict(), f, ensure_ascii=False, indent=2)
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', dir=os.path.dirname(meta_path), delete=False,
+            ) as temp:
+                temp_path = Path(temp.name)
+                json.dump(project.to_dict(), temp, ensure_ascii=False, indent=2)
+            with cls._metadata_lock:
+                os.replace(temp_path, meta_path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
     
     @classmethod
     def get_project(cls, project_id: str) -> Optional[Project]:
@@ -192,13 +209,12 @@ class ProjectManager:
         """
         meta_path = cls._get_project_meta_path(project_id)
         
-        if not os.path.exists(meta_path):
-            return None
-        
-        with open(meta_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        return Project.from_dict(data)
+        with cls._metadata_lock:
+            try:
+                with open(meta_path, 'r', encoding='utf-8') as f:
+                    return Project.from_dict(json.load(f))
+            except FileNotFoundError:
+                return None
     
     @classmethod
     def list_projects(cls, limit: Optional[int] = 50) -> List[Project]:
@@ -226,7 +242,7 @@ class ProjectManager:
 
     @classmethod
     def find_projects_by_graph_id(cls, graph_id: str) -> List[Project]:
-        """Return every persisted project that references a Cloud graph."""
+        """Return every persisted project that references this graph."""
 
         return [
             project

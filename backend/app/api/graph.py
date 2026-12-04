@@ -7,19 +7,27 @@ import os
 import re
 import traceback
 import threading
+from uuid import uuid4
 from contextlib import ExitStack, nullcontext
-from flask import request, jsonify
+from flask import current_app, request, jsonify
 from zep_cloud import NotFoundError
 
 from . import graph_bp
 from ..config import Config
 from ..services.ontology_generator import OntologyGenerator
+from ..services.graph.client import GraphServiceClient, GraphServiceError
+from ..services.graph.lifecycle import (
+    build_local_graph, is_local_graph, new_local_graph_id, project_graph_provider,
+)
+from ..services.graph.reads import ProjectGraphReads
 from ..services.graph_builder import BatchSubmission, GraphBuilderService
 from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
-from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
+from ..utils.zep_lifecycle import (
+    get_graph_readers, graph_lifecycle_lock, register_graph_reader, unregister_graph_reader,
+)
 from ..models.task import TaskManager, TaskStatus
 from ..models.project import ProjectManager, ProjectStatus
 from ..services.simulation_manager import SimulationManager
@@ -39,7 +47,7 @@ class GraphInUseError(RuntimeError):
 
 def _active_graph_consumers(graph_id: str) -> list[str]:
     active = {
-        f"report:{reader_id}"
+        reader_id if reader_id.startswith("inspector:") else f"report:{reader_id}"
         for reader_id in get_graph_readers(graph_id)
     }
     for simulation_id in ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id):
@@ -73,20 +81,47 @@ def _active_graph_consumers(graph_id: str) -> list[str]:
     return sorted(active)
 
 
-def _delete_cloud_graph_if_present(graph_id: str | None) -> None:
-    """Delete a referenced Cloud graph without retrying the mutation."""
+def _local_graph_client(graph_id):
+    return GraphServiceClient.from_config(current_app.config).for_project(graph_id)
 
+
+def _graph_service_failure(error):
+    status = error.status if error.status in {404, 409} else 503
+    return jsonify({"success": False, "error": str(error), "code": error.code}), status
+
+
+def _require_local_graph_owner(graph_id: str) -> None:
+    projects = ProjectManager.find_projects_by_graph_id(graph_id)
+    if not projects:
+        raise GraphServiceError("Graph not found", status=404, code="graph_not_found")
+    if len(projects) != 1:
+        raise GraphServiceError(
+            "A local graph must belong to exactly one project.",
+            status=409, code="graph_provider_conflict",
+        )
+    project_graph_provider(projects[0], "zep")
+
+
+def _delete_referenced_graph(graph_id: str | None, *, projects=()) -> None:
+    """Verify consumer leases and remove the graph under its lifecycle lock."""
     if not graph_id:
         return
-    # Keep the consumer check and Cloud mutation in one critical section. The
-    # callers that also clear local references hold this re-entrant lock around
-    # both operations.
     with graph_lifecycle_lock(graph_id):
-        active_simulations = _active_graph_consumers(graph_id)
-        if active_simulations:
+        for project in projects:
+            project_graph_provider(project, 'zep')
+        consumers = _active_graph_consumers(graph_id)
+        if consumers:
             raise GraphInUseError(
-                f"Graph {graph_id} is in use by active consumer(s): "
-                f"{', '.join(active_simulations)}"
+                f"Graph {graph_id} is in use by active consumer(s): {', '.join(consumers)}"
+            )
+        if is_local_graph(graph_id):
+            _require_local_graph_owner(graph_id)
+            ProjectGraphReads(_local_graph_client(graph_id)).delete()
+            return
+        if current_app.config.get("GRAPH_PROVIDER", Config.GRAPH_PROVIDER) == "graphiti" and not Config.ZEP_API_KEY:
+            raise GraphServiceError(
+                "This project references a legacy Zep graph. Configure ZEP_API_KEY to manage it.",
+                code="legacy_graph_requires_zep",
             )
         try:
             GraphBuilderService(api_key=Config.ZEP_API_KEY).delete_graph(graph_id)
@@ -95,6 +130,8 @@ def _delete_cloud_graph_if_present(graph_id: str | None) -> None:
 
 
 def _clear_project_graph_reference(project) -> None:
+    if project.graph_id:
+        project.graph_provider = project_graph_provider(project, "zep")
     project.graph_id = None
     project.graph_build_task_id = None
     project.zep_batch_id = None
@@ -191,9 +228,11 @@ def _delete_project_impl(project_id: str):
     )
     with graph_guard:
         try:
-            _delete_cloud_graph_if_present(graph_id)
+            _delete_referenced_graph(graph_id, projects=(project,))
         except GraphInUseError as error:
             return jsonify({"success": False, "error": str(error)}), 409
+        except GraphServiceError as error:
+            return _graph_service_failure(error)
         # The local reference remains protected until it is removed, so a new
         # simulation cannot claim the just-deleted graph in between.
         success = ProjectManager.delete_project(project_id)
@@ -240,9 +279,11 @@ def _reset_project_impl(project_id: str):
     )
     with graph_guard:
         try:
-            _delete_cloud_graph_if_present(graph_id)
+            _delete_referenced_graph(graph_id, projects=(project,))
         except GraphInUseError as error:
             return jsonify({"success": False, "error": str(error)}), 409
+        except GraphServiceError as error:
+            return _graph_service_failure(error)
 
         # 重置到本体已生成状态
         if project.ontology:
@@ -482,17 +523,6 @@ def _build_graph_impl():
     try:
         logger.info("=== 开始构建图谱 ===")
         
-        # 检查配置
-        errors = []
-        if not Config.ZEP_API_KEY:
-            errors.append(t('api.zepApiKeyMissing'))
-        if errors:
-            logger.error(f"配置错误: {errors}")
-            return jsonify({
-                "success": False,
-                "error": t('api.configError', details="; ".join(errors))
-            }), 500
-        
         # 解析请求
         data = request.get_json() or {}
         project_id = data.get('project_id')
@@ -512,6 +542,16 @@ def _build_graph_impl():
                 "error": t('api.projectNotFound', id=project_id)
             }), 404
 
+        provider = project_graph_provider(project, current_app.config.get("GRAPH_PROVIDER", Config.GRAPH_PROVIDER))
+        local = provider == "graphiti"
+        if local and project.graph_id:
+            _require_local_graph_owner(project.graph_id)
+        if not local and not Config.ZEP_API_KEY:
+            return jsonify({
+                "success": False,
+                "error": t('api.zepApiKeyMissing'),
+            }), 500
+
         # 检查项目状态
         force = data.get('force', False)  # 强制重新构建
         if not isinstance(force, bool):
@@ -527,6 +567,7 @@ def _build_graph_impl():
             }), 400
         
         resume_existing_batch = False
+        resume_local = bool(local and project.graph_id and not force)
         if project.status == ProjectStatus.GRAPH_BUILDING:
             if _project_has_active_build(project):
                 return jsonify({
@@ -541,7 +582,8 @@ def _build_graph_impl():
                 })
 
             if (
-                not force
+                not local
+                and not force
                 and project.graph_id
                 and project.zep_batch_id
                 and project.zep_batch_operation_id
@@ -555,7 +597,7 @@ def _build_graph_impl():
                 }:
                     resume_existing_batch = True
 
-            if not resume_existing_batch:
+            if not local and not resume_existing_batch:
                 project.status = ProjectStatus.FAILED
                 project.error = (
                     "Graph build task is no longer present; the persisted Zep "
@@ -585,11 +627,12 @@ def _build_graph_impl():
         # 获取配置
         graph_name = data.get('graph_name', project.name or 'Civilization Graph')
         chunk_size = data.get('chunk_size', project.chunk_size or Config.DEFAULT_CHUNK_SIZE)
-        chunk_overlap = data.get('chunk_overlap', project.chunk_overlap or Config.DEFAULT_CHUNK_OVERLAP)
-        if not isinstance(chunk_size, int) or chunk_size <= 0:
+        saved_overlap = project.chunk_overlap if local else (project.chunk_overlap or Config.DEFAULT_CHUNK_OVERLAP)
+        chunk_overlap = data.get('chunk_overlap', saved_overlap)
+        if type(chunk_size) is not int or chunk_size <= 0:
             return jsonify({"success": False, "error": "chunk_size must be a positive integer"}), 400
         if (
-            not isinstance(chunk_overlap, int)
+            type(chunk_overlap) is not int
             or chunk_overlap < 0
             or chunk_overlap >= chunk_size
         ):
@@ -598,6 +641,12 @@ def _build_graph_impl():
                 "error": "chunk_overlap must satisfy 0 <= chunk_overlap < chunk_size"
             }), 400
         
+        if resume_local and (chunk_size, chunk_overlap) != (project.chunk_size, project.chunk_overlap):
+            return jsonify({
+                "success": False,
+                "error": "Use the saved chunk settings to resume or request a force rebuild.",
+            }), 409
+
         # 更新项目配置
         project.chunk_size = chunk_size
         project.chunk_overlap = chunk_overlap
@@ -618,10 +667,16 @@ def _build_graph_impl():
                 "error": t('api.ontologyNotFound')
             }), 400
 
-        # Only mutate Cloud state after the complete rebuild request validates.
-        if project.status == ProjectStatus.FAILED or (
-            force and project.status == ProjectStatus.GRAPH_COMPLETED
-        ):
+        # Validate the local connection configuration before any destructive rebuild.
+        local_client = None
+        if local:
+            graph_id = project.graph_id if resume_local else new_local_graph_id()
+            local_client = _local_graph_client(graph_id)
+
+        if (local and force) or (not local and (
+            project.status == ProjectStatus.FAILED
+            or (force and project.status == ProjectStatus.GRAPH_COMPLETED)
+        )):
             graph_id_to_delete = project.graph_id
             graph_guard = (
                 graph_lifecycle_lock(graph_id_to_delete)
@@ -629,7 +684,7 @@ def _build_graph_impl():
                 else nullcontext()
             )
             with graph_guard:
-                _delete_cloud_graph_if_present(graph_id_to_delete)
+                _delete_referenced_graph(graph_id_to_delete, projects=(project,))
                 project.status = ProjectStatus.ONTOLOGY_GENERATED
                 _clear_project_graph_reference(project)
                 ProjectManager.save_project(project)
@@ -642,6 +697,10 @@ def _build_graph_impl():
         # 更新项目状态
         project.status = ProjectStatus.GRAPH_BUILDING
         project.graph_build_task_id = task_id
+        if local:
+            project.graph_id = local_client.graph_id
+        project.graph_provider = provider
+        project.error = None
         ProjectManager.save_project(project)
         
         # Capture locale before spawning background thread
@@ -659,9 +718,6 @@ def _build_graph_impl():
                     message=t('progress.initGraphService')
                 )
                 
-                # 创建图谱构建服务
-                builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
-                
                 # 分块
                 task_manager.update_task(
                     task_id,
@@ -673,105 +729,124 @@ def _build_graph_impl():
                     chunk_size=chunk_size, 
                     overlap=chunk_overlap
                 )
-                builder.validate_batch_chunks(chunks, batch_size=350)
                 total_chunks = len(chunks)
-                
-                if resume_existing_batch:
-                    graph_id = project.graph_id
-                    operation_id = builder.build_operation_id(graph_id, chunks)
-                    if operation_id != project.zep_batch_operation_id:
-                        raise RuntimeError(
-                            "Persisted Zep batch does not match the current graph input"
+                if local:
+                    def local_progress(completed, total):
+                        progress = 10 + int(completed / total * 85) if total else 95
+                        task_manager.update_task(
+                            task_id,
+                            progress=progress,
+                            message=t('progress.localGraphChunks', completed=completed, total=total),
                         )
-                    submission = BatchSubmission(
-                        batch_id=project.zep_batch_id,
-                        operation_id=operation_id,
-                        episode_uuids=[],
-                        item_count=total_chunks,
+
+                    graph_id = local_client.graph_id
+                    graph_data = build_local_graph(
+                        local_client, ontology, chunks, project_id=project_id,
+                        on_progress=local_progress,
                     )
+                    provider_result = {}
+                else:
+                    builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
+                    builder.validate_batch_chunks(chunks, batch_size=350)
+
+                    if resume_existing_batch:
+                        graph_id = project.graph_id
+                        operation_id = builder.build_operation_id(graph_id, chunks)
+                        if operation_id != project.zep_batch_operation_id:
+                            raise RuntimeError(
+                                "Persisted Zep batch does not match the current graph input"
+                            )
+                        submission = BatchSubmission(
+                            batch_id=project.zep_batch_id,
+                            operation_id=operation_id,
+                            episode_uuids=[],
+                            item_count=total_chunks,
+                        )
+                        task_manager.update_task(
+                            task_id,
+                            message=t('progress.waitingZepProcess'),
+                            progress=55,
+                        )
+                    else:
+                        # 创建图谱
+                        task_manager.update_task(
+                            task_id,
+                            message=t('progress.creatingZepGraph'),
+                            progress=10
+                        )
+
+                        def remember_graph(graph_id):
+                            project.graph_id = graph_id
+                            ProjectManager.save_project(project)
+
+                        graph_id = builder.create_graph(
+                            name=graph_name,
+                            graph_id_callback=remember_graph,
+                        )
+
+                        # 设置本体
+                        task_manager.update_task(
+                            task_id,
+                            message=t('progress.settingOntology'),
+                            progress=15
+                        )
+                        builder.set_ontology(graph_id, ontology)
+
+                        # 添加文本（progress_callback 签名是 (msg, progress_ratio)）
+                        def add_progress_callback(msg, progress_ratio):
+                            progress = 15 + int(progress_ratio * 40)  # 15% - 55%
+                            task_manager.update_task(
+                                task_id,
+                                message=msg,
+                                progress=progress
+                            )
+
+                        task_manager.update_task(
+                            task_id,
+                            message=t('progress.addingChunks', count=total_chunks),
+                            progress=15
+                        )
+
+                        def remember_batch(batch_id, operation_id):
+                            project.zep_batch_id = batch_id
+                            project.zep_batch_operation_id = operation_id
+                            ProjectManager.save_project(project)
+
+                        submission = builder.add_text_batches(
+                            graph_id,
+                            chunks,
+                            batch_size=350,
+                            progress_callback=add_progress_callback,
+                            batch_created_callback=remember_batch,
+                        )
+
+                    # 等待Zep处理完成（查询每个episode的processed状态）
                     task_manager.update_task(
                         task_id,
                         message=t('progress.waitingZepProcess'),
-                        progress=55,
-                    )
-                else:
-                    # 创建图谱
-                    task_manager.update_task(
-                        task_id,
-                        message=t('progress.creatingZepGraph'),
-                        progress=10
+                        progress=55
                     )
 
-                    def remember_graph(graph_id):
-                        project.graph_id = graph_id
-                        ProjectManager.save_project(project)
-
-                    graph_id = builder.create_graph(
-                        name=graph_name,
-                        graph_id_callback=remember_graph,
-                    )
-
-                    # 设置本体
-                    task_manager.update_task(
-                        task_id,
-                        message=t('progress.settingOntology'),
-                        progress=15
-                    )
-                    builder.set_ontology(graph_id, ontology)
-
-                    # 添加文本（progress_callback 签名是 (msg, progress_ratio)）
-                    def add_progress_callback(msg, progress_ratio):
-                        progress = 15 + int(progress_ratio * 40)  # 15% - 55%
+                    def wait_progress_callback(msg, progress_ratio):
+                        progress = 55 + int(progress_ratio * 35)  # 55% - 90%
                         task_manager.update_task(
                             task_id,
                             message=msg,
                             progress=progress
                         )
 
+                    builder._wait_for_batch(submission, wait_progress_callback)
+
+                    # 获取图谱数据
                     task_manager.update_task(
                         task_id,
-                        message=t('progress.addingChunks', count=total_chunks),
-                        progress=15
+                        message=t('progress.fetchingGraphData'),
+                        progress=95
                     )
+                    graph_data = builder.get_graph_data(graph_id)
 
-                    def remember_batch(batch_id, operation_id):
-                        project.zep_batch_id = batch_id
-                        project.zep_batch_operation_id = operation_id
-                        ProjectManager.save_project(project)
+                    provider_result = {"zep_batch_id": submission.batch_id}
 
-                    submission = builder.add_text_batches(
-                        graph_id,
-                        chunks,
-                        batch_size=350,
-                        progress_callback=add_progress_callback,
-                        batch_created_callback=remember_batch,
-                    )
-                
-                # 等待Zep处理完成（查询每个episode的processed状态）
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.waitingZepProcess'),
-                    progress=55
-                )
-                
-                def wait_progress_callback(msg, progress_ratio):
-                    progress = 55 + int(progress_ratio * 35)  # 55% - 90%
-                    task_manager.update_task(
-                        task_id,
-                        message=msg,
-                        progress=progress
-                    )
-                
-                builder._wait_for_batch(submission, wait_progress_callback)
-                
-                # 获取图谱数据
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.fetchingGraphData'),
-                    progress=95
-                )
-                graph_data = builder.get_graph_data(graph_id)
-                
                 node_count = graph_data.get("node_count", 0)
                 edge_count = graph_data.get("edge_count", 0)
                 build_logger.info(f"[{task_id}] 图谱构建完成: graph_id={graph_id}, 节点={node_count}, 边={edge_count}")
@@ -794,7 +869,7 @@ def _build_graph_impl():
                             "node_count": node_count,
                             "edge_count": edge_count,
                             "chunk_count": total_chunks,
-                            "zep_batch_id": submission.batch_id,
+                            **provider_result,
                         }
                     )
                 
@@ -805,13 +880,15 @@ def _build_graph_impl():
                 
                 with _project_build_lock(project_id):
                     project.status = ProjectStatus.FAILED
-                    project.error = str(e)
+                    project.error = (
+                        f"{e} ({e.code})" if local and isinstance(e, GraphServiceError) and e.code else str(e)
+                    )
                     ProjectManager.save_project(project)
 
                     task_manager.update_task(
                         task_id,
                         status=TaskStatus.FAILED,
-                        message=t('progress.buildFailed', error=str(e)),
+                        message=t('progress.buildFailed', error=project.error),
                         error=traceback.format_exc()
                     )
         
@@ -824,13 +901,15 @@ def _build_graph_impl():
             "data": {
                 "project_id": project_id,
                 "task_id": task_id,
-                "resumed": resume_existing_batch,
+                "resumed": resume_existing_batch or resume_local,
                 "message": t('api.graphBuildStarted', taskId=task_id)
             }
         })
         
     except GraphInUseError as e:
         return jsonify({"success": False, "error": str(e)}), 409
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         return jsonify({
             "success": False,
@@ -882,20 +961,35 @@ def get_graph_data(graph_id: str):
     获取图谱数据（节点和边）
     """
     try:
-        if not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
-        
-        builder = GraphBuilderService(api_key=Config.ZEP_API_KEY)
-        graph_data = builder.get_graph_data(graph_id)
-        
+        if is_local_graph(graph_id):
+            reader_id = f"inspector:{uuid4().hex}"
+            with graph_lifecycle_lock(graph_id):
+                _require_local_graph_owner(graph_id)
+                register_graph_reader(graph_id, reader_id)
+            try:
+                graph_data = ProjectGraphReads(_local_graph_client(graph_id)).graph_data()
+            finally:
+                unregister_graph_reader(graph_id, reader_id)
+        else:
+            projects = ProjectManager.find_projects_by_graph_id(graph_id)
+            if not projects and current_app.config.get("GRAPH_PROVIDER", Config.GRAPH_PROVIDER) == "graphiti":
+                return jsonify({"success": False, "error": "Graph not found"}), 404
+            for project in projects:
+                project_graph_provider(project, "zep")
+            if not Config.ZEP_API_KEY:
+                return jsonify({
+                    "success": False,
+                    "error": t('api.zepApiKeyMissing')
+                }), 500
+            graph_data = GraphBuilderService(api_key=Config.ZEP_API_KEY).get_graph_data(graph_id)
+
         return jsonify({
             "success": True,
             "data": graph_data
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         return jsonify({
             "success": False,
@@ -910,12 +1004,6 @@ def delete_graph(graph_id: str):
     删除Zep图谱
     """
     try:
-        if not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
-        
         projects = ProjectManager.find_projects_by_graph_id(graph_id)
         if not projects:
             return jsonify({
@@ -928,16 +1016,17 @@ def delete_graph(graph_id: str):
                 stack.enter_context(_project_build_lock(project_id))
             stack.enter_context(graph_lifecycle_lock(graph_id))
 
-            # Re-read under all owning project locks so a concurrent build
-            # claim cannot appear between validation and Cloud deletion.
+            # Validate ownership again after taking the project and graph locks.
             projects = ProjectManager.find_projects_by_graph_id(graph_id)
+            if not projects:
+                return jsonify({"success": False, "error": "Graph not found"}), 404
             if any(_project_has_active_build(project) for project in projects):
                 return jsonify({
                     "success": False,
                     "error": t('api.graphBuilding')
                 }), 409
 
-            _delete_cloud_graph_if_present(graph_id)
+            _delete_referenced_graph(graph_id, projects=projects)
 
             for project in projects:
                 _clear_project_graph_reference(project)
@@ -955,6 +1044,8 @@ def delete_graph(graph_id: str):
         
     except GraphInUseError as e:
         return jsonify({"success": False, "error": str(e)}), 409
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         return jsonify({
             "success": False,

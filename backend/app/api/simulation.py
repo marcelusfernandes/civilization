@@ -10,6 +10,7 @@ from flask import request, jsonify, send_file
 
 from . import simulation_bp
 from ..config import Config
+from ..services.graph.lifecycle import is_local_graph
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
@@ -87,6 +88,9 @@ def get_graph_entities(graph_id: str):
         enrich: 是否获取相关边信息（默认true）
     """
     try:
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         if not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
@@ -124,6 +128,9 @@ def get_graph_entities(graph_id: str):
 def get_entity_detail(graph_id: str, entity_uuid: str):
     """获取单个实体的详细信息"""
     try:
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         if not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
@@ -157,6 +164,9 @@ def get_entity_detail(graph_id: str, entity_uuid: str):
 def get_entities_by_type(graph_id: str, entity_type: str):
     """获取指定类型的所有实体"""
     try:
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         if not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
@@ -239,6 +249,9 @@ def create_simulation():
             }), 404
         
         graph_id = data.get('graph_id') or project.graph_id
+        if is_local_graph(project.graph_id) or is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -451,6 +464,9 @@ def prepare_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
         
+        if is_local_graph(state.graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         # 检查是否强制重新生成
         force_regenerate = data.get('force_regenerate', False)
         logger.info(f"开始处理 /prepare 请求: simulation_id={simulation_id}, force_regenerate={force_regenerate}")
@@ -1441,6 +1457,9 @@ def generate_profiles():
         data = request.get_json() or {}
         
         graph_id = data.get('graph_id')
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -1595,6 +1614,9 @@ def start_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
 
+        if is_local_graph(state.graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         force_restarted = False
         
         # 智能处理状态：如果准备工作已完成，允许重新启动
@@ -1685,6 +1707,8 @@ def start_simulation():
             # used to resurrect writes to a deleted graph.
             project = ProjectManager.get_project(state.project_id)
             graph_id = project.graph_id if project else None
+            if is_local_graph(graph_id):
+                return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
             if not graph_id:
                 return jsonify({
                     "success": False,

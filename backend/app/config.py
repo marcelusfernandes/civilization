@@ -32,7 +32,9 @@ class Config:
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
 
-    # Optional private Graphiti runtime. Validated only by its callers.
+    # New graphs use the explicitly selected provider. Existing graphs keep theirs.
+    GRAPH_PROVIDER = os.environ.get('GRAPH_PROVIDER', 'zep')
+    # Private Graphiti runtime.
     GRAPH_SERVICE_URL = os.environ.get('GRAPH_SERVICE_URL')
     GRAPH_SERVICE_TOKEN = os.environ.get('GRAPH_SERVICE_TOKEN')
     GRAPH_SERVICE_TOKEN_FILE = os.environ.get('GRAPH_SERVICE_TOKEN_FILE')
@@ -72,7 +74,21 @@ class Config:
         errors: list[str] = []
         if not cls.LLM_API_KEY:
             errors.append("LLM_API_KEY 未配置")
-        if not cls.ZEP_API_KEY:
+        if cls.GRAPH_PROVIDER == "graphiti":
+            from .services.graph.client import GraphServiceClient, GraphServiceError
+
+            try:
+                GraphServiceClient.from_config({
+                    name: getattr(cls, name) for name in (
+                        "GRAPH_SERVICE_URL", "GRAPH_SERVICE_TOKEN",
+                        "GRAPH_SERVICE_TOKEN_FILE", "GRAPH_SERVICE_TIMEOUT",
+                    )
+                })
+            except GraphServiceError as error:
+                errors.append(str(error))
+        elif cls.GRAPH_PROVIDER != "zep":
+            errors.append("GRAPH_PROVIDER must be zep or graphiti")
+        elif not cls.ZEP_API_KEY:
             errors.append("ZEP_API_KEY 未配置")
         if os.environ.get("ZEP_API_URL"):
             errors.append("ZEP_API_URL 不受支持；Civilization 仅连接 Zep Cloud")

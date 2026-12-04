@@ -13,6 +13,7 @@ from ..config import Config
 from ..services.report_agent import ReportAgent, ReportManager, ReportStatus
 from ..services.simulation_manager import SimulationManager
 from ..services.simulation_runner import SimulationRunner, RunnerStatus
+from ..services.graph.lifecycle import is_local_graph
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..models.project import ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
@@ -131,6 +132,8 @@ def generate_report():
             }), 409
 
         graph_id = project.graph_id
+        if is_local_graph(graph_id) or is_local_graph(state.graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -652,6 +655,8 @@ def chat_with_report_agent():
             }), 404
         
         graph_id = state.graph_id or project.graph_id
+        if is_local_graph(graph_id) or is_local_graph(project.graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -1076,6 +1081,9 @@ def search_graph_tool():
                 "error": t('api.requireGraphIdAndQuery')
             }), 400
         
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         from ..services.zep_tools import ZepToolsService
         
         tools = ZepToolsService()
@@ -1120,6 +1128,9 @@ def get_graph_statistics_tool():
                 "error": t('api.requireGraphId')
             }), 400
         
+        if is_local_graph(graph_id):
+            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+
         from ..services.zep_tools import ZepToolsService
         
         tools = ZepToolsService()

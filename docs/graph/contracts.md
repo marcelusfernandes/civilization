@@ -57,5 +57,4 @@ The fixture covers two projects with similar text, an empty graph, a prior
 project file and an interrupted build with no resumable checkpoint. The
 existing lifecycle, paging and retry suites additionally cover a resumable
 batch, the graph-in-use guard, opaque cursors and ambiguous write recovery.
-A live build, restart and deletion test against a replacement store remains
-part of the parent epic's integration validation.
+The [private runtime walkthrough](private-runtime.md#synthetic-walkthrough) exercises the same public graph response with Graphiti and Neo4j.

@@ -1,8 +1,8 @@
 # Local Neo4j
 
-Use Docker Compose v2 with support for `up --wait`. The graph profile runs Neo4j 5.26.34 Community, a patch of the [5.26 LTS line](https://neo4j.com/release-notes/database/) evaluated in [issue #9](https://github.com/marcelusfernandes/civilization/issues/9). The application still uses its current Zep configuration. Its usual Docker command starts the application only, with ports 3000 and 5001 and uploads in `backend/uploads`.
+Use Docker Compose v2 with support for `up --wait`. The graph profile runs Neo4j 5.26.34 Community, a patch of the [5.26 LTS line](https://neo4j.com/release-notes/database/) evaluated in [issue #9](https://github.com/marcelusfernandes/civilization/issues/9). The usual Docker command starts the application only, with ports 3000 and 5001 and uploads in `backend/uploads`.
 
-The optional [private Graphiti runtime](private-runtime.md) uses a separate Compose profile.
+Use the [private Graphiti runtime](private-runtime.md) to connect Civilization to Neo4j. That runtime uses a separate Compose profile.
 
 ## Start and connect
 

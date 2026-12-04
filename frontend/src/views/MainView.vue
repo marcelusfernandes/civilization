@@ -57,6 +57,8 @@
           :projectData="projectData"
           :ontologyProgress="ontologyProgress"
           :buildProgress="buildProgress"
+          :buildError="projectData?.graph_provider === 'graphiti' && currentPhase === 1 ? error : ''"
+          @retry-build="startBuildGraph"
           :graphData="graphData"
           :systemLogs="systemLogs"
           @next-step="handleNextStep"
@@ -237,12 +239,18 @@ const loadProject = async () => {
     addLog(`Loading project ${currentProjectId.value}...`)
     const res = await getProject(currentProjectId.value)
     if (res.success) {
+      error.value = ''
       projectData.value = res.data
       updatePhaseByStatus(res.data.status)
       addLog(`Project loaded. Status: ${res.data.status}`)
       
       if (res.data.status === 'ontology_generated' && !res.data.graph_id) {
         await startBuildGraph()
+      } else if (res.data.status === 'graph_building' && res.data.graph_provider === 'graphiti') {
+        await startBuildGraph()
+      } else if (res.data.status === 'failed' && res.data.graph_provider === 'graphiti') {
+        currentPhase.value = 1
+        error.value = res.data.error
       } else if (res.data.status === 'graph_building' && res.data.graph_build_task_id) {
         currentPhase.value = 1
         startPollingTask(res.data.graph_build_task_id)
@@ -273,6 +281,8 @@ const updatePhaseByStatus = (status) => {
 }
 
 const startBuildGraph = async () => {
+  stopPolling()
+  error.value = ''
   try {
     currentPhase.value = 1
     buildProgress.value = { progress: 0, message: 'Starting build...' }
@@ -280,15 +290,15 @@ const startBuildGraph = async () => {
     
     const res = await buildGraph({ project_id: currentProjectId.value })
     if (res.success) {
-      if (res.data.reused && res.data.graph_id) {
-        currentPhase.value = 2
-        buildProgress.value = null
-        const projectRes = await getProject(currentProjectId.value)
-        if (projectRes.success) {
-          projectData.value = projectRes.data
+      const projectRes = await getProject(currentProjectId.value)
+      if (projectRes.success) {
+        projectData.value = projectRes.data
+        if (projectRes.data.status === 'graph_completed' && projectRes.data.graph_id) {
+          currentPhase.value = 2
+          buildProgress.value = null
+          await loadGraph(projectRes.data.graph_id)
+          return
         }
-        await loadGraph(res.data.graph_id)
-        return
       }
 
       addLog(`Graph build task started. Task ID: ${res.data.task_id}`)
@@ -359,7 +369,7 @@ const pollTaskStatus = async (taskId) => {
         }
       } else if (task.status === 'failed') {
         stopPolling()
-        error.value = task.error
+        error.value = task.message || task.error
         addLog(`Graph build task failed: ${task.error}`)
       }
     }
