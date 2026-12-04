@@ -1,6 +1,6 @@
 # Synthetic consumers for launch studies
 
-This research proposal supports the [Brazilian consumer panel pilot](https://github.com/marcelusfernandes/civilization/issues/24). It describes how to start with a product brief that names no buyers, build a reproducible panel for a defined audience, and compare private purchase choices before and after social exposure. Module boundaries describe responsibilities and data handoffs. Packaging, storage, graph provider and the choice estimator remain open.
+This research proposal supports the [Brazilian consumer panel pilot](https://github.com/marcelusfernandes/civilization/issues/24). It describes how to start with a product brief that names no buyers, build a reproducible panel for a defined audience, and compare private purchase choices before and after social exposure. Module boundaries describe responsibilities and data handoffs. The panel is independent of the graph provider and respects the [private Graphiti boundary](decisions/adr/0001-graphiti-runtime.md). Packaging, storage and the choice estimator remain open.
 
 ## Proposed flow
 
