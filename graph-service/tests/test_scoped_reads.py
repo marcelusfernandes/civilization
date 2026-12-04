@@ -112,8 +112,10 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
                     cursor = page["next_cursor"]
 
             nodes = await collect_pages("list_nodes", "nodes")
+            assert len(nodes) == len(source["nodes"])
             assert {node["uuid"]: node for node in nodes} == {node["uuid"]: node for node in source["nodes"]}
             edges = await collect_pages("list_edges", "edges")
+            assert len(edges) == len(source["edges"])
             assert {edge["uuid"]: edge for edge in edges} == {
                 edge["uuid"]: dict(edge, source_node_name=None, target_node_name=None) for edge in source["edges"]
             }
