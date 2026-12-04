@@ -136,6 +136,8 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
     monkeypatch.setattr(Config, "ZEP_API_KEY", "synthetic")
     monkeypatch.setattr(
         simulation_api, "SimulationManager",
-        lambda: SimpleNamespace(get_simulation=lambda _: SimpleNamespace(graph_id=local.graph_id)),
+        lambda: SimpleNamespace(get_simulation=lambda _: SimpleNamespace(
+            graph_id=local.graph_id, project_id=project.project_id,
+        )),
     )
     assert client.post("/api/simulation/start", json={"simulation_id": "sim-local"}).status_code == 409

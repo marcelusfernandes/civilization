@@ -42,11 +42,12 @@ chunk settings. A force rebuild deletes the old graph and uses a fresh ID.
 All graph data stays in the project's Neo4j scope. Ontology generation and
 Graphiti extraction still call the configured model endpoints. Local graphs
 support entity browsing and simulation preparation, including Twitter and
-Reddit profiles. Local reports and follow-up chat retrieve evidence from the
-simulation's project graph. Reports require a completed or stopped run with
-settled graph memory. Graph facts keep their episode references and business
-validity dates. Panorama search labels invalidated and expired facts separately.
-Interviews use the selected simulation's live OASIS environment.
+Reddit profiles. Prepared local simulations can append activity to Graphiti.
+Local reports and follow-up chat retrieve evidence from the simulation's
+project graph. Reports require a completed or stopped run with settled graph
+memory. Graph facts keep their episode references and business validity dates.
+Panorama search labels invalidated and expired facts separately. Interviews use
+the selected simulation's live OASIS environment.
 Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
 Reset or deletion keeps a legacy reference if the necessary Cloud operation
 fails. The provider of a previously built project is retained after reset.
@@ -58,6 +59,32 @@ or `DELETE /api/graph/project/{project_id}` to delete the project and graph.
 The delete routes return 404 for an already removed reference. Active builds,
 readers, reports and simulations can block conflicting operations with 409.
 Run one Flask process for lifecycle coordination, which uses in-process locks.
+
+## Simulation memory
+
+Send `enable_graph_memory_update: true` to `POST /api/simulation/start` to
+write successful OASIS actions from the selected platforms to the project's
+graph. The default is false. Activity uses the logged UTC timestamp and
+identifies its simulation, run and platform. Document ingestion keeps its own
+checkpoint. A retry of an activity write reconciles the same durable episode
+UUID, even if the first response was lost after committing.
+
+When the rounds end or the simulation stops, the run stays in `stopping`
+until the final graph writes settle. During the drain, report generation,
+graph reset and graph deletion return a conflict. A successful run can keep
+its environment available for interviews. Use `POST /api/simulation/close-env`
+with the simulation ID to release that environment without changing the
+completed run status.
+
+Each simulation has a bounded in-memory queue. The worker makes at most three
+attempts per activity and the runner allows up to two minutes for the final
+drain. If an activity cannot be queued, retried or drained, the run becomes `failed` and
+its run status includes `graph_memory_incomplete: true`. Once the worker has
+stopped, reset or delete the graph, rebuild from the project's source, and
+prepare a simulation against the new graph ID. Retrying start or stop on the
+failed run cannot make its partial graph successful. If Flask restarted during
+the run, stop the simulation before resetting its graph. A surviving OASIS
+environment can close through its simulation-specific IPC when it is ready.
 
 ## Synthetic walkthrough
 

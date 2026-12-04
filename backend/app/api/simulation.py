@@ -15,6 +15,7 @@ from ..services.graph.client import GraphServiceError
 from ..services.graph.entity_reader import GraphEntityReader
 from ..services.graph.lifecycle import is_local_graph
 from ..services.graph.reads import ProjectGraphReads
+from ..services.local_graph_memory_updater import LocalGraphMemoryIncomplete
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.report_agent import ReportManager
@@ -30,7 +31,7 @@ from ..utils.locale import t, get_locale, set_locale
 from ..utils.zep_lifecycle import (
     get_graph_readers, graph_lifecycle_lock, register_graph_reader, unregister_graph_reader,
 )
-from ..models.project import ProjectManager
+from ..models.project import ProjectManager, ProjectStatus
 
 logger = get_logger('civilization.api.simulation')
 
@@ -1598,8 +1599,20 @@ def start_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
 
-        if is_local_graph(state.graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+        local_graph = is_local_graph(state.graph_id)
+        if local_graph:
+            project = ProjectManager.get_project(state.project_id)
+            if not project or project.graph_id != state.graph_id:
+                return jsonify({
+                    "success": False,
+                    "error": "The simulation references an older graph; prepare it again before starting",
+                }), 409
+            previous = SimulationRunner.get_run_state(simulation_id)
+            if (
+                previous and previous.runner_status == RunnerStatus.FAILED
+                and previous.graph_memory_incomplete and previous.local_graph_id == state.graph_id
+            ):
+                raise LocalGraphMemoryIncomplete("previous run did not finish writing")
 
         force_restarted = False
         
@@ -1629,7 +1642,8 @@ def start_simulation():
                         or updater is not None
                     )
                 )
-                if needs_finalization:
+                live_local_process = local_graph and SimulationRunner.has_local_process(simulation_id)
+                if needs_finalization or live_local_process:
                     if not force:
                         return jsonify({
                             "success": False,
@@ -1638,6 +1652,8 @@ def start_simulation():
                     logger.info(f"强制模式：先完成旧模拟终止 {simulation_id}")
                     try:
                         stopped = SimulationRunner.stop_simulation(simulation_id)
+                    except LocalGraphMemoryIncomplete:
+                        raise
                     except SimulationStopPending as error:
                         return jsonify({
                             "success": False,
@@ -1652,7 +1668,9 @@ def start_simulation():
                                 f"finalizes safely: {error}"
                             ),
                         }), 409
-                    if stopped.runner_status != RunnerStatus.STOPPED:
+                    if stopped.runner_status != RunnerStatus.STOPPED and not (
+                        live_local_process and stopped.runner_status == RunnerStatus.COMPLETED
+                    ):
                         return jsonify({
                             "success": False,
                             "error": "Previous simulation did not reach STOPPED",
@@ -1685,14 +1703,18 @@ def start_simulation():
         
         # 获取图谱ID（用于图谱记忆更新）
         graph_id = None
-        if enable_graph_memory_update:
+        if enable_graph_memory_update or local_graph:
             # The project is authoritative. A graph ID copied into an older
             # simulation can outlive a project reset/rebuild and must not be
             # used to resurrect writes to a deleted graph.
             project = ProjectManager.get_project(state.project_id)
             graph_id = project.graph_id if project else None
-            if is_local_graph(graph_id):
-                return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+            if local_graph and graph_id != state.graph_id:
+                return jsonify({
+                    "success": False,
+                    "error": "The simulation references an older graph; prepare it again before starting",
+                }), 409
+            local_graph = is_local_graph(graph_id)
             if not graph_id:
                 return jsonify({
                     "success": False,
@@ -1701,11 +1723,11 @@ def start_simulation():
 
         graph_guard = (
             graph_lifecycle_lock(graph_id)
-            if enable_graph_memory_update
+            if graph_id
             else nullcontext()
         )
         with graph_guard:
-            if enable_graph_memory_update:
+            if graph_id:
                 # Re-read both references under the same per-graph lock used
                 # by reset/delete. Keep the lock through updater creation in
                 # start_simulation so check -> claim is atomic.
@@ -1737,7 +1759,15 @@ def start_simulation():
                             "prepare it again before enabling graph memory"
                         ),
                     }), 409
-                active_reports = get_graph_readers(graph_id)
+                if local_graph:
+                    _require_local_graph_owner(graph_id)
+                    if refreshed_project.status != ProjectStatus.GRAPH_COMPLETED:
+                        return jsonify({
+                            "success": False,
+                            "error": "The project graph must be completely built before simulation",
+                        }), 409
+
+                active_reports = get_graph_readers(graph_id) if enable_graph_memory_update else []
                 if active_reports:
                     return jsonify({
                         "success": False,
@@ -1757,12 +1787,16 @@ def start_simulation():
 
             # 启动模拟。启用图谱写入时仍持有 graph_guard，直到 updater
             # claim 与进程资源全部发布完成。
+            runner_options = {}
+            if local_graph and enable_graph_memory_update:
+                runner_options["local_client"] = _local_graph_client(graph_id)
             run_state = SimulationRunner.start_simulation(
                 simulation_id=simulation_id,
                 platform=platform,
                 max_rounds=max_rounds,
                 enable_graph_memory_update=enable_graph_memory_update,
-                graph_id=graph_id
+                graph_id=graph_id,
+                **runner_options,
             )
         
         response_data = run_state.to_dict()
@@ -1778,6 +1812,16 @@ def start_simulation():
             "data": response_data
         })
         
+    except SimulationStopPending as e:
+        return jsonify({"success": False, "error": str(e), "pending": True}), 409
+
+    except LocalGraphMemoryIncomplete as e:
+        return jsonify({"success": False, "error": str(e), "recoverable": True}), 409
+
+    except GraphServiceError as e:
+        status = e.status if e.status in {404, 409} else 503
+        return jsonify({"success": False, "error": str(e), "recoverable": True}), status
+
     except ValueError as e:
         return jsonify({
             "success": False,
@@ -1829,7 +1873,8 @@ def stop_simulation():
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
         if state:
-            state.status = SimulationStatus.STOPPED
+            if run_state.runner_status == RunnerStatus.STOPPED:
+                state.status = SimulationStatus.STOPPED
             state.error = None
             manager._save_simulation_state(state)
         
@@ -1844,6 +1889,9 @@ def stop_simulation():
             "pending": True,
             "error": str(e),
         }), 202
+
+    except LocalGraphMemoryIncomplete as e:
+        return jsonify({"success": False, "error": str(e), "recoverable": True}), 409
 
     except ValueError as e:
         return jsonify({
@@ -2862,7 +2910,7 @@ def close_simulation_env():
         # 更新模拟状态
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
-        if state:
+        if state and not is_local_graph(state.graph_id):
             state.status = SimulationStatus.COMPLETED
             manager._save_simulation_state(state)
         

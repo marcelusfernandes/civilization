@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from graphiti_core.nodes import EpisodeType
 
-from .episode_writer import episode_uuid
+from .episode_writer import activity_episode_uuid, episode_uuid
 from .ontology import extraction_types
 from .project_state import project_lock
 from .protocol import Operation, OperationError
@@ -158,8 +158,75 @@ async def _append(project: ProjectGraph, payload: dict, text: bytes) -> dict:
     return {**_checkpoint(rows[0]["marker"]), "episode_uuid": uuid}
 
 
+async def _activity_digest(project: ProjectGraph, uuid: str) -> str | None:
+    rows, _, _ = await project.graph.driver.execute_query(
+        "MATCH (e:Episodic {group_id: $group_id, uuid: $uuid}) "
+        "RETURN e.activity_digest AS digest",
+        group_id=project.group_id, uuid=uuid,
+    )
+    if rows:
+        return rows[0]["digest"]
+    return None
+
+
+async def append_activity(project: ProjectGraph, payload: dict) -> dict:
+    if set(payload) != {"activity_id", "simulation_id", "run_id", "platform", "text", "reference_time"}:
+        raise OperationError(400, "invalid_ingestion_payload")
+    activity_id = payload["activity_id"]
+    platform = payload["platform"]
+    simulation_id = payload["simulation_id"]
+    run_id = payload["run_id"]
+    if (
+        not isinstance(activity_id, str) or not re.fullmatch(r"[0-9a-f]{32}", activity_id)
+        or not isinstance(simulation_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", simulation_id)
+        or not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
+        or platform not in ("twitter", "reddit")
+        or len(_text(payload["text"])) > 32 * 1024
+    ):
+        raise OperationError(400, "invalid_ingestion_payload")
+    _text(payload["reference_time"])
+    try:
+        reference_time = datetime.fromisoformat(payload["reference_time"])
+        if reference_time.utcoffset() is None:
+            raise ValueError
+        reference_time = reference_time.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise OperationError(400, "invalid_reference_time") from None
+
+    digest = sha256(_canonical([
+        simulation_id, run_id, platform, payload["text"], reference_time.isoformat(),
+    ]).encode("utf-8")).hexdigest()
+    uuid = activity_episode_uuid(project.group_id, activity_id)
+    async with project_lock(project):
+        marker = await _marker(project)
+        if not _checkpoint(marker)["complete"]:
+            raise OperationError(409, "document_ingestion_incomplete")
+        existing = await _activity_digest(project, uuid)
+        if existing is None:
+            types = extraction_types(json.loads(marker["ontology"]))
+            await project.graph.add_activity_episode(
+                marker["ingestion_id"], activity_id, digest,
+                name=f"{platform} simulation activity",
+                episode_body=payload["text"],
+                source_description=f"Civilization simulation {simulation_id} run {run_id} on {platform}",
+                reference_time=reference_time,
+                source=EpisodeType.text,
+                group_id=project.group_id,
+                entity_types=types.entities,
+                edge_types=types.edges,
+                edge_type_map=types.pairs,
+            )
+            existing = await _activity_digest(project, uuid)
+            if existing is None:
+                raise OperationError(503, "episode_unavailable")
+        if existing != digest:
+            raise OperationError(409, "activity_conflict")
+    return {"episode_uuid": uuid}
+
+
 OPERATIONS: dict[str, Operation] = {
     "initialize": initialize,
     "status": status,
     "append": append,
+    "append_activity": append_activity,
 }

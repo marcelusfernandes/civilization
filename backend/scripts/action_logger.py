@@ -15,7 +15,7 @@
 import json
 import os
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 
 
@@ -53,7 +53,7 @@ class PlatformActionLogger:
         """记录一个动作"""
         entry = {
             "round": round_num,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "agent_id": agent_id,
             "agent_name": agent_name,
             "action_type": action_type,
