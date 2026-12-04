@@ -1,5 +1,8 @@
 <template>
-  <div class="report-panel">
+  <article v-if="savedMarkdown" class="saved-report" :aria-label="$t('legacyRecovery.savedReports')">
+    <pre>{{ savedMarkdown }}</pre>
+  </article>
+  <div v-else class="report-panel">
     <!-- Main Split Layout -->
     <div class="main-split-layout">
       <!-- LEFT PANEL: Report Style -->
@@ -399,6 +402,7 @@ const router = useRouter()
 const { t } = useI18n()
 
 const props = defineProps({
+  savedMarkdown: String,
   reportId: String,
   simulationId: String,
   systemLogs: Array
@@ -2155,7 +2159,7 @@ const fetchConsoleLog = async () => {
 }
 
 const startPolling = () => {
-  if (agentLogTimer || consoleLogTimer) return
+  if (props.savedMarkdown || agentLogTimer || consoleLogTimer) return
   
   fetchAgentLog()
   fetchConsoleLog()
@@ -2177,7 +2181,7 @@ const stopPolling = () => {
 
 // Lifecycle
 onMounted(() => {
-  if (props.reportId) {
+  if (props.reportId && !props.savedMarkdown) {
     addLog(`Report Agent initialized: ${props.reportId}`)
     startPolling()
   }
@@ -2208,6 +2212,23 @@ watch(() => props.reportId, (newId) => {
 </script>
 
 <style scoped>
+.saved-report {
+  height: 100%;
+  overflow: auto;
+  padding: clamp(20px, 5vw, 64px);
+  background: #fff;
+}
+
+.saved-report pre {
+  max-width: 80ch;
+  margin-inline: auto;
+  font: inherit;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+
 .report-panel {
   height: 100%;
   display: flex;

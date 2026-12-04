@@ -206,18 +206,41 @@
       </section>
 
       <!-- 历史项目数据库 -->
+      <section v-if="legacyProjects.length || legacyError" class="legacy-projects">
+        <h2>{{ $t('legacyRecovery.projects') }}</h2>
+        <p v-if="legacyError" role="alert">{{ $t('legacyRecovery.listFailed') }}</p>
+        <ul v-else>
+          <li v-for="project in legacyProjects" :key="project.project_id">
+            <RouterLink :to="{ name: 'LegacyRecovery', params: { projectId: project.project_id } }">
+              {{ project.name }} · {{ project.project_id }}
+            </RouterLink>
+          </li>
+        </ul>
+      </section>
       <HistoryDatabase />
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { listLegacyProjects } from '../api/graph'
 import { useRouter } from 'vue-router'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 
 const router = useRouter()
+const legacyProjects = ref([])
+const legacyError = ref(false)
+
+onMounted(async () => {
+  try {
+    const response = await listLegacyProjects()
+    legacyProjects.value = response.data
+  } catch {
+    legacyError.value = true
+  }
+})
 
 // 表单数据
 const formData = ref({
@@ -312,6 +335,17 @@ const startSimulation = () => {
 </script>
 
 <style scoped>
+.legacy-projects {
+  margin: 28px auto;
+  padding: 24px 28px;
+  width: min(1200px, 100% - 40px);
+  border: 1px solid #ddd;
+  overflow-wrap: anywhere;
+}
+.legacy-projects ul { padding-inline-start: 22px; }
+.legacy-projects li { margin-block: 8px; }
+.legacy-projects a { color: inherit; }
+
 /* 全局变量与重置 */
 .home-container {
   --black: #000000;

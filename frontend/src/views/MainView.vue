@@ -21,6 +21,10 @@
       </div>
 
       <div class="header-right">
+        <RouterLink
+          v-if="projectData?.recovered_from_project_id"
+          :to="{ name: 'LegacyRecovery', params: { projectId: projectData.recovered_from_project_id } }"
+        >{{ $t('legacyRecovery.original') }}</RouterLink>
         <LanguageSwitcher />
         <div class="step-divider"></div>
         <div class="workflow-step">
@@ -241,6 +245,10 @@ const loadProject = async () => {
     if (res.success) {
       error.value = ''
       projectData.value = res.data
+      if (res.data.legacy_recovery) {
+        await router.replace({ name: 'LegacyRecovery', params: { projectId: currentProjectId.value } })
+        return
+      }
       updatePhaseByStatus(res.data.status)
       addLog(`Project loaded. Status: ${res.data.status}`)
       

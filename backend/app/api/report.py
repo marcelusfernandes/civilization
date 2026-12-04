@@ -445,7 +445,14 @@ def get_report(report_id: str):
         
         return jsonify({
             "success": True,
-            "data": report.to_dict()
+            "data": {
+                **report.to_dict(),
+                "saved_markdown_only": (
+                    report.status == ReportStatus.COMPLETED
+                    and bool(report.markdown_content and report.markdown_content.strip())
+                    and not ReportManager.has_replay_outline(report_id)
+                ),
+            },
         })
         
     except Exception as e:

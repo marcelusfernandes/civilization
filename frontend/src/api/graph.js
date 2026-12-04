@@ -64,3 +64,14 @@ export function getProject(projectId) {
     method: 'get'
   })
 }
+
+export const listLegacyProjects = () => service.get('/api/graph/project/legacy')
+
+export const getLegacyRecovery = (projectId) =>
+  service.get('/api/graph/project/' + encodeURIComponent(projectId) + '/recovery')
+
+export const createLegacyRecovery = (projectId) =>
+  service.post('/api/graph/project/' + encodeURIComponent(projectId) + '/recovery', { confirm: true })
+
+export const rollbackLegacyRecovery = (projectId, copyId) =>
+  service.delete('/api/graph/project/' + encodeURIComponent(projectId) + '/recovery/' + encodeURIComponent(copyId))
