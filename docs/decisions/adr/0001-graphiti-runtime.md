@@ -1,10 +1,10 @@
 # ADR 0001 — Isolate Graphiti dependencies from the simulation runtime
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-04 (America/Sao_Paulo)
 - **Issue:** #11
 - **Human gate:** required
-- **Decided by:** pending
+- **Decided by:** Marcelus Fernandes
 
 ## Context
 
@@ -27,8 +27,8 @@ Launch an isolated Graphiti worker from the backend and communicate over standar
 The backend must manage process restarts, request correlation, cancellation, concurrent Flask callers and index initialization across workers. Changing transports later requires replacing the process supervisor and adapter. The domain interface and database can stay unchanged.
 
 ## Decision
+Decided 2026-12-04 (new decision): option 1. Run Graphiti as a private service with a separate dependency lock.
 
-Pending the maintainer's choice. Option 1 is recommended for the current mix of Flask requests, long-running simulation writes and report queries.
 
 ## Consequences
 
