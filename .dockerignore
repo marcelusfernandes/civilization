@@ -24,3 +24,6 @@ backend/uploads
 backend/logs
 log
 .neo4j-password
+.graph-service-token
+.graph-service.env
+graph-service

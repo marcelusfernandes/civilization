@@ -59,3 +59,5 @@ backend/uploads/
 # Docker 数据
 data/
 /.neo4j-password
+/.graph-service-token
+/.graph-service.env

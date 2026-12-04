@@ -34,3 +34,37 @@ jobs:
         run: uv run --project backend --locked python -m pytest backend/tests tests -q
       - name: Build frontend
         run: npm run build
+
+  graph-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      neo4j:
+        image: neo4j:5.26.34
+        env:
+          NEO4J_AUTH: neo4j/synthetic-ci-password
+        ports:
+          - 7687/tcp
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p synthetic-ci-password 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        run: python -m pip install uv==0.9.26
+      - name: Run graph service tests
+        env:
+          GRAPH_TEST_NEO4J_URI: bolt://127.0.0.1:${{ job.services.neo4j.ports[7687] }}
+          GRAPH_TEST_NEO4J_PASSWORD: synthetic-ci-password
+        working-directory: graph-service
+        run: uv run --locked python -m pytest -q
+      - name: Build graph service image
+        run: docker build graph-service
