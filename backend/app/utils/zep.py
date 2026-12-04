@@ -14,13 +14,13 @@ from zep_cloud.core.api_error import ApiError as ZepApiError
 from ..config import Config
 from .logger import get_logger
 
-logger = get_logger("mirofish.zep")
+logger = get_logger("civilization.zep")
 
 T = TypeVar("T")
 
 ZEP_CLOUD_BASE_URL = "https://api.getzep.com/api/v2"
 # Keep request behavior aligned with the zep-cloud 3.25.0 SDK default that
-# MiroFish used before introducing the shared client. This is an internal
+# Civilization used before introducing the shared client. This is an internal
 # integration policy, not a deployment setting users need to tune.
 ZEP_HTTP_REQUEST_TIMEOUT_SECONDS = 60.0
 # Zep ingestion is asynchronous and may take several minutes. Preserve the

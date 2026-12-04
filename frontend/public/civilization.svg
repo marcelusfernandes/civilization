@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 364" width="520" height="364" role="img" aria-labelledby="name">
+  <title id="name">Civilization</title>
+  <rect width="520" height="364" fill="white"/>
+  <g transform="translate(260 145)">
+    <g fill="none" stroke="#101010" stroke-width="14">
+      <circle r="115" transform="rotate(39)" stroke-dasharray="566 724"/>
+      <circle r="89" transform="rotate(39)" stroke-dasharray="438 560"/>
+      <circle r="63" transform="rotate(39)" stroke-dasharray="310 396"/>
+      <circle r="37" transform="rotate(39)" stroke-dasharray="182 233"/>
+    </g>
+    <g fill="#ff4500">
+      <circle cx="81" r="23"/>
+      <circle cx="-89" r="12" stroke="white" stroke-width="5"/>
+      <circle cx="0" cy="-63" r="12" stroke="white" stroke-width="5"/>
+      <circle cx="0" cy="115" r="12" stroke="white" stroke-width="5"/>
+    </g>
+  </g>
+  <text x="260" y="342" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="62" letter-spacing="-2" fill="#101010">CIVILIZATION</text>
+</svg>

@@ -1,203 +1,72 @@
-<div align="center">
+# Civilization
 
-<img src="./static/image/MiroFish_logo_compressed.jpeg" alt="MiroFish Logo" width="75%"/>
+[English](README.md) · [中文](README-ZH.md) · [License](LICENSE)
 
-<a href="https://trendshift.io/repositories/16144" target="_blank"><img src="https://trendshift.io/api/badge/repositories/16144" alt="666ghj%2FMiroFish | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+Civilization simulates how people and organizations might respond to a change. Upload a PDF, Markdown or text file, then describe the scenario you want to explore.
 
-简洁通用的群体智能引擎，预测万物
-</br>
-<em>A Simple and Universal Swarm Intelligence Engine, Predicting Anything</em>
+For example, upload a proposed fare change and ask *How would commuters, transit operators and local businesses respond during the first 48 hours?* Compare what the simulated agents post, read the report and interview individual agents. The results describe a possible scenario and depend on the source material and model.
 
-<a href="https://www.shanda.com/" target="_blank"><img src="./static/image/shanda_logo.png" alt="666ghj%2FMiroFish | Shanda" height="40"/></a>
+![Civilization home screen with the simulation setup form](static/image/civilization-en.png)
 
-[![GitHub Stars](https://img.shields.io/github/stars/666ghj/MiroFish?style=flat-square&color=DAA520)](https://github.com/666ghj/MiroFish/stargazers)
-[![GitHub Watchers](https://img.shields.io/github/watchers/666ghj/MiroFish?style=flat-square)](https://github.com/666ghj/MiroFish/watchers)
-[![GitHub Forks](https://img.shields.io/github/forks/666ghj/MiroFish?style=flat-square)](https://github.com/666ghj/MiroFish/network)
-[![Docker](https://img.shields.io/badge/Docker-Build-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/666ghj/MiroFish)
+## How a simulation works
 
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white)](http://discord.gg/ePf5aPaHnA)
-[![X](https://img.shields.io/badge/X-Follow-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/mirofish_ai)
-[![Instagram](https://img.shields.io/badge/Instagram-Follow-E4405F?style=flat-square&logo=instagram&logoColor=white)](https://www.instagram.com/mirofish_ai/)
+1. The language model defines the types of entities and relationships to extract. Zep Cloud builds a knowledge graph from the uploaded text.
+2. Civilization uses the graph to generate agent profiles, initial posts and a schedule.
+3. [OASIS](https://github.com/camel-ai/oasis) runs simulated Twitter and Reddit environments. Actions can update the graph as the simulation unfolds.
+4. The report agent searches the graph and can interview participants to write a report.
+5. You can ask follow-up questions about the report or speak with individual agents while their simulation environment is available.
 
-[English](./README.md) | [中文文档](./README-ZH.md)
+## Local setup
 
-</div>
+Use Node.js 22.12 or later in the 22.x series, npm, Python 3.11 and uv. Run the following commands from the repository root.
 
-## ⚡ Overview
-
-**MiroFish** is a next-generation AI prediction engine powered by multi-agent technology. By extracting seed information from the real world (such as breaking news, policy drafts, or financial signals), it automatically constructs a high-fidelity parallel digital world. Within this space, thousands of intelligent agents with independent personalities, long-term memory, and behavioral logic freely interact and undergo social evolution. You can inject variables dynamically from a "God's-eye view" to precisely deduce future trajectories — **rehearse the future in a digital sandbox, and win decisions after countless simulations**.
-
-> You only need to: Upload seed materials (data analysis reports or interesting novel stories) and describe your prediction requirements in natural language</br>
-> MiroFish will return: A detailed prediction report and a deeply interactive high-fidelity digital world
-
-### Our Vision
-
-MiroFish is dedicated to creating a swarm intelligence mirror that maps reality. By capturing the collective emergence triggered by individual interactions, we break through the limitations of traditional prediction:
-
-- **At the Macro Level**: We are a rehearsal laboratory for decision-makers, allowing policies and public relations to be tested at zero risk
-- **At the Micro Level**: We are a creative sandbox for individual users — whether deducing novel endings or exploring imaginative scenarios, everything can be fun, playful, and accessible
-
-From serious predictions to playful simulations, we let every "what if" see its outcome, making it possible to predict anything.
-
-## 🌐 Live Demo
-
-Welcome to visit our online demo environment and experience a prediction simulation on trending public opinion events we've prepared for you: [mirofish-live-demo](https://666ghj.github.io/mirofish-demo/)
-
-## 📸 Screenshots
-
-<div align="center">
-<table>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图1.png" alt="Screenshot 1" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图2.png" alt="Screenshot 2" width="100%"/></td>
-</tr>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图3.png" alt="Screenshot 3" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图4.png" alt="Screenshot 4" width="100%"/></td>
-</tr>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图5.png" alt="Screenshot 5" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图6.png" alt="Screenshot 6" width="100%"/></td>
-</tr>
-</table>
-</div>
-
-## 🎬 Demo Videos
-
-### 1. Wuhan University Public Opinion Simulation + MiroFish Project Introduction
-
-<div align="center">
-<a href="https://www.bilibili.com/video/BV1VYBsBHEMY/" target="_blank"><img src="./static/image/武大模拟演示封面.png" alt="MiroFish Demo Video" width="75%"/></a>
-
-Click the image to watch the complete demo video for prediction using BettaFish-generated "Wuhan University Public Opinion Report"
-</div>
-
-### 2. Dream of the Red Chamber Lost Ending Simulation
-
-<div align="center">
-<a href="https://www.bilibili.com/video/BV1cPk3BBExq" target="_blank"><img src="./static/image/红楼梦模拟推演封面.jpg" alt="MiroFish Demo Video" width="75%"/></a>
-
-Click the image to watch MiroFish's deep prediction of the lost ending based on hundreds of thousands of words from the first 80 chapters of "Dream of the Red Chamber"
-</div>
-
-> **Financial Prediction**, **Political News Prediction** and more examples coming soon...
-
-## 🔄 Workflow
-
-1. **Graph Building**: Seed extraction & Individual/collective memory injection & GraphRAG construction
-2. **Environment Setup**: Entity relationship extraction & Persona generation & Agent configuration injection
-3. **Simulation**: Dual-platform parallel simulation & Auto-parse prediction requirements & Dynamic temporal memory updates
-4. **Report Generation**: ReportAgent with rich toolset for deep interaction with post-simulation environment
-5. **Deep Interaction**: Chat with any agent in the simulated world & Interact with ReportAgent
-
-## 🚀 Quick Start
-
-### Option 1: Source Code Deployment (Recommended)
-
-#### Prerequisites
-
-| Tool | Version | Description | Check Installation |
-|------|---------|-------------|-------------------|
-| **Node.js** | 18+ | Frontend runtime, includes npm | `node -v` |
-| **Python** | ≥3.11, ≤3.12 | Backend runtime | `python --version` |
-| **uv** | Latest | Python package manager | `uv --version` |
-
-#### 1. Configure Environment Variables
-
-```bash
-# Copy the example configuration file
+```sh
+git clone https://github.com/marcelusfernandes/civilization.git
+cd civilization
 cp .env.example .env
-
-# Edit the .env file and fill in the required API keys
 ```
 
-**Required Environment Variables:**
+In PowerShell, use `Copy-Item .env.example .env` for the last command. Edit the local `.env` before starting the services.
 
-```env
-# LLM API Configuration (supports any LLM API with OpenAI SDK format)
-# Recommended: Alibaba Qwen-plus model via Bailian Platform: https://bailian.console.aliyun.com/
-# High consumption, try simulations with fewer than 40 rounds first
-LLM_API_KEY=your_api_key
-LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-LLM_MODEL_NAME=qwen-plus
+| Setting | Purpose |
+| --- | --- |
+| `LLM_API_KEY` | API key for a provider with an OpenAI-compatible chat endpoint |
+| `LLM_BASE_URL` | Base URL supplied by the provider |
+| `LLM_MODEL_NAME` | Model identifier supported by that endpoint |
+| `ZEP_API_KEY` | API key from [Zep Cloud](https://app.getzep.com/) |
+| `LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL`, `LLM_BOOST_MODEL_NAME` | Optional second provider for the Reddit side of parallel runs. Leave all three commented out to use the main provider for both platforms. |
 
-# Zep Cloud Configuration
-# Free monthly quota is sufficient for simple usage: https://app.getzep.com/
-ZEP_API_KEY=your_zep_api_key
-```
+Uploaded text and simulated activity can be sent to external services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
 
-#### 2. Install Dependencies
-
-```bash
-# One-click installation of all dependencies (root + frontend + backend)
-npm run setup:all
-```
-
-Or install step by step:
-
-```bash
-# Install Node dependencies (root + frontend)
+```sh
+uv sync --project backend --python 3.11 --locked
 npm run setup
-
-# Install Python dependencies (backend, auto-creates virtual environment)
-npm run setup:backend
-```
-
-#### 3. Start Services
-
-```bash
-# Start both frontend and backend (run from project root)
 npm run dev
 ```
 
-**Service URLs:**
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:5001`
+Open [Civilization](http://localhost:3000) and check the [backend health endpoint](http://localhost:5001/health). Use the language selector in the header to switch between English and Chinese. To run the two services separately, use `npm run frontend` and `npm run backend`.
 
-**Start Individually:**
+## Docker
 
-```bash
-npm run backend   # Start backend only
-npm run frontend  # Start frontend only
-```
+With the same `.env`, run `docker compose up --build -d`. Compose builds the image from this checkout, exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services.
 
-### Option 2: Docker Deployment
+The [image workflow](.github/workflows/docker-image.yml) publishes `ghcr.io/marcelusfernandes/civilization` on a tag push or a manual publish from the default branch. Local builds work before the first image is published.
 
-```bash
-# 1. Configure environment variables (same as source deployment)
-cp .env.example .env
+## Development
 
-# 2. Pull image and start
-docker compose up -d
-```
+| Command | What it checks |
+| --- | --- |
+| `npm run build` | Vue production build |
+| `uv run --project backend python -m pytest backend/tests tests -q` | Backend behavior and repository tooling |
+| `uv run --project backend python scripts/star_history.py check` | Local chart data and generated SVGs |
 
-Reads `.env` from root directory by default, maps ports `3000 (frontend) / 5001 (backend)`
+The [Star History workflow](.github/workflows/update-star-history.yml) records this repository’s aggregate star count on the first and sixteenth of each month. Automated pull requests require GitHub Actions permission to create pull requests. A maintainer reviews and merges them.
 
-> Mirror address for faster pulling is provided as comments in `docker-compose.yml`, replace if needed.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="static/image/star-history-dark.svg">
+  <img alt="Civilization star history" src="static/image/star-history-light.svg" width="640">
+</picture>
 
-## 📬 Join the Conversation
+## License and credits
 
-<div align="center">
-<img src="./static/image/QQ群.png" alt="QQ Group" width="60%"/>
-</div>
-
-&nbsp;
-
-The MiroFish team is recruiting full-time/internship positions. If you're interested in multi-agent simulation and LLM applications, feel free to send your resume to: **mirofish@shanda.com**
-
-## 📄 Acknowledgments
-
-**MiroFish has received strategic support and incubation from Shanda Group!**
-
-MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interaction Simulations)](https://github.com/camel-ai/oasis)**, We sincerely thank the CAMEL-AI team for their open-source contributions!
-
-## 📈 Project Statistics
-
-<a href="https://github.com/666ghj/MiroFish">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="static/image/star-history-dark.svg" />
-   <source media="(prefers-color-scheme: light)" srcset="static/image/star-history-light.svg" />
-   <img alt="666ghj/MiroFish Star History Chart" src="static/image/star-history-light.svg" />
- </picture>
-</a>
+Civilization is an independent adaptation distributed under the original [GNU AGPL version 3](LICENSE). The [initial import](https://github.com/marcelusfernandes/civilization/commit/1a554d1cc83094f4e4c6e7d18e6eeca94b5a5c18) credits the original project and its contributors. The December 4, 2026 adaptation updates the branding, documentation, packaging and GitHub workflows. The simulation engine uses OASIS from the CAMEL-AI team. The chart retains its [third-party notices](.github/star-history/THIRD_PARTY_NOTICES.md).

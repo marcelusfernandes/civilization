@@ -1,9 +1,10 @@
+name: civilization
 services:
-  mirofish:
-    image: ghcr.io/666ghj/mirofish:latest
-    # 加速镜像（如拉取缓慢可替换上方地址）
-    # image: ghcr.nju.edu.cn/666ghj/mirofish:latest
-    container_name: mirofish
+  civilization:
+    build: .
+    image: ghcr.io/marcelusfernandes/civilization:latest
+    pull_policy: build
+    container_name: civilization
     env_file:
       - .env
     ports:

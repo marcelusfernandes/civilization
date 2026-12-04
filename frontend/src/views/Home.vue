@@ -2,10 +2,10 @@
   <div class="home-container">
     <!-- 顶部导航栏 -->
     <nav class="navbar">
-      <div class="nav-brand">MIROFISH</div>
+      <div class="nav-brand">CIVILIZATION</div>
       <div class="nav-links">
         <LanguageSwitcher />
-        <a href="https://github.com/666ghj/MiroFish" target="_blank" class="github-link">
+        <a href="https://github.com/marcelusfernandes/civilization" target="_blank" rel="noopener noreferrer" class="github-link">
           {{ $t('nav.visitGithub') }} <span class="arrow">↗</span>
         </a>
       </div>
@@ -44,7 +44,7 @@
         <div class="hero-right">
           <!-- Logo 区域 -->
           <div class="logo-container">
-            <img src="../assets/logo/MiroFish_logo_left.jpeg" alt="MiroFish Logo" class="hero-logo" />
+            <img src="/civilization.svg" alt="Civilization" class="hero-logo" />
           </div>
           
           <button class="scroll-down-btn" @click="scrollToBottom">
@@ -313,7 +313,7 @@ const startSimulation = () => {
 
 <style scoped>
 /* 全局变量与重置 */
-:root {
+.home-container {
   --black: #000000;
   --white: #FFFFFF;
   --orange: #FF4500;
@@ -327,9 +327,6 @@ const startSimulation = () => {
   --font-mono: 'JetBrains Mono', monospace;
   --font-sans: 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
   --font-cn: 'Noto Sans SC', system-ui, sans-serif;
-}
-
-.home-container {
   min-height: 100vh;
   background: var(--white);
   font-family: var(--font-sans);
@@ -358,6 +355,11 @@ const startSimulation = () => {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+.navbar :deep(.switcher-trigger) {
+  color: var(--white);
+  border-color: #888;
 }
 
 .github-link {
@@ -514,11 +516,11 @@ const startSimulation = () => {
   width: 100%;
   display: flex;
   justify-content: flex-end;
-  padding-right: 40px;
+  padding: 0 20px;
 }
 
 .hero-logo {
-  max-width: 500px; /* 调整logo大小 */
+  max-width: 480px;
   width: 100%;
 }
 
@@ -874,10 +876,27 @@ const startSimulation = () => {
   100% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); }
 }
 
+@media (max-width: 640px) {
+  .navbar { padding: 0 16px; }
+  .nav-brand { font-size: 0.95rem; letter-spacing: 0; }
+  .nav-links { gap: 10px; }
+  .github-link { font-size: 0.8rem; gap: 3px; }
+  .main-content { padding: 36px 20px; }
+  .logo-container { justify-content: center; padding: 0; }
+  .tag-row { flex-wrap: wrap; gap: 8px; }
+  .home-container .main-title { font-size: clamp(2rem, 9vw, 3rem); margin-bottom: 22px; }
+  .metrics-row { gap: 10px; }
+  .metric-card { min-width: 0; flex: 1; padding: 14px 10px; }
+  .console-header { flex-wrap: wrap; gap: 6px; }
+  .console-section { padding: 14px; }
+  .console-section textarea { padding-bottom: 36px; }
+}
+
 /* 响应式适配 */
 @media (max-width: 1024px) {
   .dashboard-section {
     flex-direction: column;
+    align-items: stretch;
   }
   
   .hero-section {
@@ -890,7 +909,7 @@ const startSimulation = () => {
   }
   
   .hero-logo {
-    max-width: 200px;
+    max-width: 260px;
     margin-bottom: 20px;
   }
 }

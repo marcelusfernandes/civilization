@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import io
 import json
 import os
@@ -89,7 +90,7 @@ class FetchStarCountTests(unittest.TestCase):
         self.assertNotIn("star_history", imported_roots)
         self.assertEqual(
             fetch_star_count.API_URL,
-            "https://api.github.com/repos/666ghj/MiroFish",
+            "https://api.github.com/repos/marcelusfernandes/civilization",
         )
 
     def test_success_stdout_is_only_one_decimal_count(self):
@@ -206,8 +207,19 @@ class FetchStarCountTests(unittest.TestCase):
         self.assertNotIn("due-check:", workflow)
         self.assertNotIn("star_history.py due", workflow)
         self.assertNotIn("inputs.force", workflow)
-        self.assertNotIn("actions/checkout", workflow)
-        self.assertNotIn("uses:", workflow)
+        # Private repositories need authenticated checkout, but later steps
+        # must not inherit the checkout token through Git configuration.
+        self.assertEqual(workflow.count("uses:"), 1)
+        checkout = next(
+            step for step in workflow.split("\n      - name: ")
+            if "uses: actions/checkout@" in step
+        )
+        self.assertIn("ref: ${{ github.sha }}", checkout)
+        self.assertIn("persist-credentials: false", checkout)
+        self.assertIn(f"EXPECTED_REPOSITORY: '{fetch_star_count.REPOSITORY}'", workflow)
+        fetcher = (repository / "scripts/fetch_star_count.py").read_bytes()
+        checksum = hashlib.sha256(fetcher.replace(b"\r\n", b"\n")).hexdigest()
+        self.assertIn(checksum, workflow)
         self.assertNotIn("\n  pull_request:", workflow)
         self.assertNotIn("\n  pull_request_target:", workflow)
         self.assertNotIn("\n  workflow_run:", workflow)

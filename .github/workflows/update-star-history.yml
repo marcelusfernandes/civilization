@@ -1,4 +1,4 @@
-name: Update Star History
+name: Update Civilization Star History
 
 on:
   schedule:
@@ -16,14 +16,14 @@ jobs:
   update-default-branch:
     if: >-
       ${{
-        github.repository == '666ghj/MiroFish' &&
+        github.repository == 'marcelusfernandes/civilization' &&
         github.ref_name == github.event.repository.default_branch &&
         (
           github.event_name == 'schedule' ||
           (
             github.event_name == 'workflow_dispatch' &&
-            github.actor_id == '110395318' &&
-            github.triggering_actor == '666ghj'
+            github.actor_id == '13956155' &&
+            github.triggering_actor == 'marcelusfernandes'
           )
         )
       }}
@@ -34,30 +34,23 @@ jobs:
       pull-requests: write
     env:
       GIT_TERMINAL_PROMPT: '0'
-      EXPECTED_REPOSITORY: '666ghj/MiroFish'
+      EXPECTED_REPOSITORY: 'marcelusfernandes/civilization'
       EXPECTED_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - name: Fetch triggering public commit without credentials
+      - name: Check out the triggering Civilization commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify checkout
         shell: bash
-        env:
-          GITHUB_TOKEN: ''
-          GH_TOKEN: ''
         run: |
           set -euo pipefail
           [[ "${GITHUB_REPOSITORY,,}" == "${EXPECTED_REPOSITORY,,}" ]]
           [[ "$GITHUB_REF" == "refs/heads/$EXPECTED_DEFAULT_BRANCH" ]]
-          git init .
-          git remote add origin 'https://github.com/666ghj/MiroFish.git'
-          git \
-            -c credential.helper= \
-            -c http.followRedirects=false \
-            fetch \
-            --no-tags \
-            --depth=1 \
-            origin \
-            "$GITHUB_REF"
-          [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
-          git -c core.hooksPath=/dev/null checkout --detach "$GITHUB_SHA"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           [[ -z "$(git status --porcelain --untracked-files=all)" ]]
 
       - name: Run Star History tests without tokens
@@ -79,7 +72,7 @@ jobs:
           set -euo pipefail
           umask 077
           printf '%s  %s\n' \
-            'dfe9e0060d9abb0b3e1cda61bd73bba77fe878815adcbea14601666dce30e927' \
+            '31778b99557b2992dc0abafc09202bb8e9b6636663d4361dd986aabba06a5ff5' \
             'scripts/fetch_star_count.py' |
             sha256sum --check --strict -
           output="$RUNNER_TEMP/repository-star-count.txt"
@@ -189,7 +182,7 @@ jobs:
             -m 'chore: update star history [skip ci]'
           printf 'created=true\n' >> "$GITHUB_OUTPUT"
 
-      - name: Verify one allowlisted commit and unchanged main target
+      - name: Verify one allowlisted commit and the Civilization remote
         id: verify
         if: ${{ steps.commit.outputs.created == 'true' }}
         shell: bash
@@ -209,7 +202,6 @@ jobs:
           }
 
           base="$GITHUB_SHA"
-          target_ref="$GITHUB_REF"
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
           [[ "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           update_branch="automation/star-history/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -221,8 +213,8 @@ jobs:
 
           origin="$(git remote get-url origin)"
           case "$origin" in
-            https://github.com/666ghj/MiroFish|\
-            https://github.com/666ghj/MiroFish.git) ;;
+            https://github.com/marcelusfernandes/civilization|\
+            https://github.com/marcelusfernandes/civilization.git) ;;
             *)
               echo "::error::Unexpected origin"
               exit 1
@@ -241,35 +233,6 @@ jobs:
             ((count += 1))
           done < <(git diff-tree --no-commit-id --name-only -r -z HEAD)
           (( count > 0 )) || exit 1
-
-          git \
-            -c credential.helper= \
-            -c http.followRedirects=false \
-            fetch \
-            --no-tags \
-            --depth=1 \
-            origin \
-            "$target_ref"
-          [[ "$(git rev-parse FETCH_HEAD)" == "$base" ]] || {
-            echo "::error::Target advanced; refusing to rebase or overwrite"
-            exit 1
-          }
-
-          if git \
-            -c credential.helper= \
-            -c http.followRedirects=false \
-            ls-remote \
-            --exit-code \
-            --heads \
-            origin \
-            "refs/heads/$update_branch" >/dev/null
-          then
-            echo "::error::Temporary branch already exists"
-            exit 1
-          else
-            status=$?
-            [[ "$status" -eq 2 ]] || exit "$status"
-          fi
 
           printf 'branch=%s\n' "$update_branch" >> "$GITHUB_OUTPUT"
           printf 'head=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -313,8 +276,8 @@ jobs:
 
           origin="$(git remote get-url origin)"
           case "$origin" in
-            https://github.com/666ghj/MiroFish|\
-            https://github.com/666ghj/MiroFish.git) ;;
+            https://github.com/marcelusfernandes/civilization|\
+            https://github.com/marcelusfernandes/civilization.git) ;;
             *)
               echo "::error::Unexpected origin"
               exit 1
@@ -389,6 +352,23 @@ jobs:
           export GIT_CONFIG_KEY_0="http.${origin}.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $encoded"
           unset encoded
+
+          # Check for collisions with the same private-repository access used for push.
+          if git \
+            -c credential.helper= \
+            -c http.followRedirects=false \
+            ls-remote \
+            --exit-code \
+            --heads \
+            origin \
+            "refs/heads/$update_branch" >/dev/null
+          then
+            echo "::error::Temporary branch already exists"
+            exit 1
+          else
+            status=$?
+            [[ "$status" -eq 2 ]] || exit "$status"
+          fi
 
           git \
             -c core.hooksPath=/dev/null \

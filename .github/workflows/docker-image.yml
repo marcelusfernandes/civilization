@@ -1,4 +1,4 @@
-name: Build and push Docker image
+name: Build and push Civilization Docker image
 
 on:
   push:
@@ -43,7 +43,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/mirofish
+          images: ghcr.io/${{ github.repository_owner }}/civilization
           tags: |
             type=ref,event=tag
             type=sha

@@ -1,0 +1,4 @@
+# The workflow checks the fetcher digest and compares generated files byte for byte.
+scripts/fetch_star_count.py text eol=lf
+.github/star-history/history.json text eol=lf
+static/image/star-history-*.svg text eol=lf
