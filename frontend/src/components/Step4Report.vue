@@ -355,7 +355,7 @@
                     
                     <!-- Tool Result: Raw/Structured View -->
                     <button v-if="log.action === 'tool_result'" class="action-btn" @click.stop="toggleRawResult(log.timestamp, $event)">
-                      {{ showRawResult[log.timestamp] ? 'Structured View' : 'Raw Output' }}
+                      {{ showRawResult[log.timestamp] ? $t('step4.structuredView') : $t('step4.rawOutput') }}
                     </button>
                     
                     <!-- LLM Response: Show/Hide Response -->
@@ -397,6 +397,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick, h, reactive } f
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getAgentLog, getConsoleLog } from '../api/report'
+import { parseInsightForge, parsePanorama, parseQuickSearch } from './reportEvidence'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -545,151 +546,6 @@ const getToolIcon = (toolName) => {
 }
 
 // Parse functions
-const parseInsightForge = (text) => {
-  const result = {
-    query: '',
-    simulationRequirement: '',
-    stats: { facts: 0, entities: 0, relationships: 0 },
-    subQueries: [],
-    facts: [],
-    entities: [],
-    relations: []
-  }
-  
-  try {
-    // 提取分析问题
-    const queryMatch = text.match(/分析问题:\s*(.+?)(?:\n|$)/)
-    if (queryMatch) result.query = queryMatch[1].trim()
-    
-    // 提取预测场景
-    const reqMatch = text.match(/预测场景:\s*(.+?)(?:\n|$)/)
-    if (reqMatch) result.simulationRequirement = reqMatch[1].trim()
-    
-    // 提取统计数据 - 匹配"相关预测事实: X条"格式
-    const factMatch = text.match(/相关预测事实:\s*(\d+)/)
-    const entityMatch = text.match(/涉及实体:\s*(\d+)/)
-    const relMatch = text.match(/关系链:\s*(\d+)/)
-    if (factMatch) result.stats.facts = parseInt(factMatch[1])
-    if (entityMatch) result.stats.entities = parseInt(entityMatch[1])
-    if (relMatch) result.stats.relationships = parseInt(relMatch[1])
-    
-    // 提取子问题 - 完整提取，不限制数量
-    const subQSection = text.match(/### 分析的子问题\n([\s\S]*?)(?=\n###|$)/)
-    if (subQSection) {
-      const lines = subQSection[1].split('\n').filter(l => l.match(/^\d+\./))
-      result.subQueries = lines.map(l => l.replace(/^\d+\.\s*/, '').trim()).filter(Boolean)
-    }
-    
-    // 提取关键事实 - 完整提取，不限制数量
-    const factsSection = text.match(/### 【关键事实】[\s\S]*?\n([\s\S]*?)(?=\n###|$)/)
-    if (factsSection) {
-      const lines = factsSection[1].split('\n').filter(l => l.match(/^\d+\./))
-      result.facts = lines.map(l => {
-        const match = l.match(/^\d+\.\s*"?(.+?)"?\s*$/)
-        return match ? match[1].replace(/^"|"$/g, '').trim() : l.replace(/^\d+\.\s*/, '').trim()
-      }).filter(Boolean)
-    }
-    
-    // 提取核心实体 - 完整提取，包含摘要和相关事实数
-    const entitySection = text.match(/### 【核心实体】\n([\s\S]*?)(?=\n###|$)/)
-    if (entitySection) {
-      const entityText = entitySection[1]
-      // 按 "- **" 分割实体块
-      const entityBlocks = entityText.split(/\n(?=- \*\*)/).filter(b => b.trim().startsWith('- **'))
-      result.entities = entityBlocks.map(block => {
-        const nameMatch = block.match(/^-\s*\*\*(.+?)\*\*\s*\((.+?)\)/)
-        const summaryMatch = block.match(/摘要:\s*"?(.+?)"?(?:\n|$)/)
-        const relatedMatch = block.match(/相关事实:\s*(\d+)/)
-        return {
-          name: nameMatch ? nameMatch[1].trim() : '',
-          type: nameMatch ? nameMatch[2].trim() : '',
-          summary: summaryMatch ? summaryMatch[1].trim() : '',
-          relatedFactsCount: relatedMatch ? parseInt(relatedMatch[1]) : 0
-        }
-      }).filter(e => e.name)
-    }
-    
-    // 提取关系链 - 完整提取，不限制数量
-    const relSection = text.match(/### 【关系链】\n([\s\S]*?)(?=\n###|$)/)
-    if (relSection) {
-      const lines = relSection[1].split('\n').filter(l => l.trim().startsWith('-'))
-      result.relations = lines.map(l => {
-        const match = l.match(/^-\s*(.+?)\s*--\[(.+?)\]-->\s*(.+)$/)
-        if (match) {
-          return { source: match[1].trim(), relation: match[2].trim(), target: match[3].trim() }
-        }
-        return null
-      }).filter(Boolean)
-    }
-  } catch (e) {
-    console.warn('Parse insight_forge failed:', e)
-  }
-  
-  return result
-}
-
-const parsePanorama = (text) => {
-  const result = {
-    query: '',
-    stats: { nodes: 0, edges: 0, activeFacts: 0, historicalFacts: 0 },
-    activeFacts: [],
-    historicalFacts: [],
-    entities: []
-  }
-  
-  try {
-    // 提取查询
-    const queryMatch = text.match(/查询:\s*(.+?)(?:\n|$)/)
-    if (queryMatch) result.query = queryMatch[1].trim()
-    
-    // 提取统计数据
-    const nodesMatch = text.match(/总节点数:\s*(\d+)/)
-    const edgesMatch = text.match(/总边数:\s*(\d+)/)
-    const activeMatch = text.match(/当前有效事实:\s*(\d+)/)
-    const histMatch = text.match(/历史\/过期事实:\s*(\d+)/)
-    if (nodesMatch) result.stats.nodes = parseInt(nodesMatch[1])
-    if (edgesMatch) result.stats.edges = parseInt(edgesMatch[1])
-    if (activeMatch) result.stats.activeFacts = parseInt(activeMatch[1])
-    if (histMatch) result.stats.historicalFacts = parseInt(histMatch[1])
-    
-    // 提取当前有效事实 - 完整提取，不限制数量
-    const activeSection = text.match(/### 【当前有效事实】[\s\S]*?\n([\s\S]*?)(?=\n###|$)/)
-    if (activeSection) {
-      const lines = activeSection[1].split('\n').filter(l => l.match(/^\d+\./))
-      result.activeFacts = lines.map(l => {
-        // 移除编号和引号
-        const factText = l.replace(/^\d+\.\s*/, '').replace(/^"|"$/g, '').trim()
-        return factText
-      }).filter(Boolean)
-    }
-    
-    // 提取历史/过期事实 - 完整提取，不限制数量
-    const histSection = text.match(/### 【历史\/过期事实】[\s\S]*?\n([\s\S]*?)(?=\n###|$)/)
-    if (histSection) {
-      const lines = histSection[1].split('\n').filter(l => l.match(/^\d+\./))
-      result.historicalFacts = lines.map(l => {
-        const factText = l.replace(/^\d+\.\s*/, '').replace(/^"|"$/g, '').trim()
-        return factText
-      }).filter(Boolean)
-    }
-    
-    // 提取涉及实体 - 完整提取，不限制数量
-    const entitySection = text.match(/### 【涉及实体】\n([\s\S]*?)(?=\n###|$)/)
-    if (entitySection) {
-      const lines = entitySection[1].split('\n').filter(l => l.trim().startsWith('-'))
-      result.entities = lines.map(l => {
-        const match = l.match(/^-\s*\*\*(.+?)\*\*\s*\((.+?)\)/)
-        if (match) return { name: match[1].trim(), type: match[2].trim() }
-        return null
-      }).filter(Boolean)
-    }
-  } catch (e) {
-    console.warn('Parse panorama failed:', e)
-  }
-  
-  return result
-}
-
 const parseInterview = (text) => {
   const result = {
     topic: '',
@@ -905,71 +761,44 @@ const parseInterview = (text) => {
   return result
 }
 
-const parseQuickSearch = (text) => {
-  const result = {
-    query: '',
-    count: 0,
-    facts: [],
-    edges: [],
-    nodes: []
-  }
-  
-  try {
-    // 提取搜索查询
-    const queryMatch = text.match(/搜索查询:\s*(.+?)(?:\n|$)/)
-    if (queryMatch) result.query = queryMatch[1].trim()
-    
-    // 提取结果数量
-    const countMatch = text.match(/找到\s*(\d+)\s*条/)
-    if (countMatch) result.count = parseInt(countMatch[1])
-    
-    // 提取相关事实 - 完整提取，不限制数量
-    const factsSection = text.match(/### 相关事实:\n([\s\S]*)$/)
-    if (factsSection) {
-      const lines = factsSection[1].split('\n').filter(l => l.match(/^\d+\./))
-      result.facts = lines.map(l => l.replace(/^\d+\.\s*/, '').trim()).filter(Boolean)
-    }
-    
-    // 尝试提取边信息（如果有）
-    const edgesSection = text.match(/### 相关边:\n([\s\S]*?)(?=\n###|$)/)
-    if (edgesSection) {
-      const lines = edgesSection[1].split('\n').filter(l => l.trim().startsWith('-'))
-      result.edges = lines.map(l => {
-        const match = l.match(/^-\s*(.+?)\s*--\[(.+?)\]-->\s*(.+)$/)
-        if (match) {
-          return { source: match[1].trim(), relation: match[2].trim(), target: match[3].trim() }
-        }
-        return null
-      }).filter(Boolean)
-    }
-    
-    // 尝试提取节点信息（如果有）
-    const nodesSection = text.match(/### 相关节点:\n([\s\S]*?)(?=\n###|$)/)
-    if (nodesSection) {
-      const lines = nodesSection[1].split('\n').filter(l => l.trim().startsWith('-'))
-      result.nodes = lines.map(l => {
-        const match = l.match(/^-\s*\*\*(.+?)\*\*\s*\((.+?)\)/)
-        if (match) return { name: match[1].trim(), type: match[2].trim() }
-        const simpleMatch = l.match(/^-\s*(.+)$/)
-        if (simpleMatch) return { name: simpleMatch[1].trim(), type: '' }
-        return null
-      }).filter(Boolean)
-    }
-  } catch (e) {
-    console.warn('Parse quick_search failed:', e)
-  }
-  
-  return result
+// ========== Sub Components ==========
+
+const evidenceStatuses = {
+  current: 'step4.currentEvidence',
+  invalidated: 'step4.invalidatedEvidence',
+  expired: 'step4.expiredEvidence',
+  future: 'step4.futureEvidence'
 }
 
-// ========== Sub Components ==========
+const renderFact = (fact, t, showStatus = true) => {
+  const status = evidenceStatuses[fact.status]
+  const details = [
+    fact.legacyTime,
+    showStatus && status && t(status),
+    fact.validAt && t('step4.factValidAt', { date: fact.validAt }),
+    fact.invalidAt && t('step4.factInvalidAt', { date: fact.invalidAt }),
+    fact.expiredAt && t('step4.factExpiredAt', { date: fact.expiredAt })
+  ].filter(Boolean)
+
+  return h('div', { class: 'fact-content' }, [
+    details.length > 0 && h('span', { class: 'fact-time evidence-details' }, details.join(' · ')),
+    h('span', { class: 'fact-text' }, fact.text)
+  ])
+}
+
+const firstResultTab = (tabs) => Object.keys(tabs).find(key => tabs[key].length) ?? Object.keys(tabs)[0]
 
 // Insight Display Component - Enhanced with full data rendering (Interview-like style)
 const InsightDisplay = {
   props: ['result', 'resultLength'],
   setup(props) {
     const { t } = useI18n()
-    const activeTab = ref('facts') // 'facts', 'entities', 'relations', 'subqueries'
+    const activeTab = ref(firstResultTab({
+      facts: props.result.facts,
+      entities: props.result.entities,
+      relations: props.result.relations,
+      subqueries: props.result.subQueries
+    }))
     const expandedFacts = ref(false)
     const expandedEntities = ref(false)
     const expandedRelations = ref(false)
@@ -988,21 +817,21 @@ const InsightDisplay = {
       // Header Section - like interview header
       h('div', { class: 'insight-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, 'Deep Insight'),
+          h('div', { class: 'header-title' }, t('step4.deepInsightTitle')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
-              h('span', { class: 'stat-value' }, props.result.stats.facts || props.result.facts.length),
-              h('span', { class: 'stat-label' }, 'Facts')
+              h('span', { class: 'stat-value' }, props.result.facts.length),
+              h('span', { class: 'stat-label' }, t('step4.factLabel'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
-              h('span', { class: 'stat-value' }, props.result.stats.entities || props.result.entities.length),
-              h('span', { class: 'stat-label' }, 'Entities')
+              h('span', { class: 'stat-value' }, props.result.entities.length),
+              h('span', { class: 'stat-label' }, t('step4.entityLabel'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
-              h('span', { class: 'stat-value' }, props.result.stats.relationships || props.result.relations.length),
-              h('span', { class: 'stat-label' }, 'Relations')
+              h('span', { class: 'stat-value' }, props.result.relations.length),
+              h('span', { class: 'stat-label' }, t('step4.relationLabel'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1055,7 +884,7 @@ const InsightDisplay = {
             (expandedFacts.value ? props.result.facts : props.result.facts.slice(0, INITIAL_SHOW_COUNT)).map((fact, i) => 
               h('div', { class: 'fact-item', key: i }, [
                 h('span', { class: 'fact-number' }, i + 1),
-                h('div', { class: 'fact-content' }, fact)
+                renderFact(fact, t)
               ])
             )
           ),
@@ -1141,9 +970,14 @@ const PanoramaDisplay = {
   props: ['result', 'resultLength'],
   setup(props) {
     const { t } = useI18n()
-    const activeTab = ref('active') // 'active', 'historical', 'entities'
-    const expandedActive = ref(false)
-    const expandedHistorical = ref(false)
+    const activeTab = ref(firstResultTab({ ...props.result.facts, entities: props.result.entities }))
+    const expandedFacts = ref({})
+    const factLabels = {
+      active: ['step4.tabActiveFacts', 'step4.panelActiveFacts'],
+      historical: ['step4.tabHistoricalFacts', 'step4.panelHistoricalFacts'],
+      invalidated: ['step4.tabInvalidatedFacts', 'step4.invalidatedEvidence'],
+      expired: ['step4.tabExpiredFacts', 'step4.expiredEvidence']
+    }
     const expandedEntities = ref(false)
     const INITIAL_SHOW_COUNT = 5
     
@@ -1160,16 +994,16 @@ const PanoramaDisplay = {
       // Header Section
       h('div', { class: 'panorama-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, 'Panorama Search'),
+          h('div', { class: 'header-title' }, t('step4.panoramaTitle')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.nodes),
-              h('span', { class: 'stat-label' }, 'Nodes')
+              h('span', { class: 'stat-label' }, t('step4.nodeLabel'))
             ]),
             h('span', { class: 'stat-divider' }, '/'),
             h('span', { class: 'stat-item' }, [
               h('span', { class: 'stat-value' }, props.result.stats.edges),
-              h('span', { class: 'stat-label' }, 'Edges')
+              h('span', { class: 'stat-label' }, t('step4.edgeLabel'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1180,18 +1014,10 @@ const PanoramaDisplay = {
       
       // Tab Navigation
       h('div', { class: 'panorama-tabs' }, [
-        h('button', {
-          class: ['panorama-tab', { active: activeTab.value === 'active' }],
-          onClick: () => { activeTab.value = 'active' }
-        }, [
-          h('span', { class: 'tab-label' }, t('step4.tabActiveFacts', { count: props.result.activeFacts.length }))
-        ]),
-        h('button', {
-          class: ['panorama-tab', { active: activeTab.value === 'historical' }],
-          onClick: () => { activeTab.value = 'historical' }
-        }, [
-          h('span', { class: 'tab-label' }, t('step4.tabHistoricalFacts', { count: props.result.historicalFacts.length }))
-        ]),
+        ...Object.entries(props.result.facts).map(([status, facts]) => h('button', {
+          class: ['panorama-tab', { active: activeTab.value === status }],
+          onClick: () => { activeTab.value = status }
+        }, t(factLabels[status][0], { count: facts.length }))),
         h('button', {
           class: ['panorama-tab', { active: activeTab.value === 'entities' }],
           onClick: () => { activeTab.value = 'entities' }
@@ -1202,58 +1028,27 @@ const PanoramaDisplay = {
       
       // Tab Content
       h('div', { class: 'panorama-content' }, [
-        // Active Facts Tab
-        activeTab.value === 'active' && h('div', { class: 'facts-panel active-facts' }, [
-          h('div', { class: 'panel-header' }, [
-            h('span', { class: 'panel-title' }, t('step4.panelActiveFacts')),
-            h('span', { class: 'panel-count' }, t('step4.totalCount', { count: props.result.activeFacts.length }))
-          ]),
-          props.result.activeFacts.length > 0 ? h('div', { class: 'facts-list' },
-            (expandedActive.value ? props.result.activeFacts : props.result.activeFacts.slice(0, INITIAL_SHOW_COUNT)).map((fact, i) => 
-              h('div', { class: 'fact-item active', key: i }, [
-                h('span', { class: 'fact-number' }, i + 1),
-                h('div', { class: 'fact-content' }, fact)
+        ...Object.entries(props.result.facts).filter(([status]) => status === activeTab.value).map(([status, facts]) => {
+          const kind = status === 'active' ? 'active' : 'historical'
+          const visible = expandedFacts.value[status] ? facts : facts.slice(0, INITIAL_SHOW_COUNT)
+          return h('div', { class: ['facts-panel', `${kind}-facts`] }, [
+            h('div', { class: 'panel-header' }, [
+              h('span', { class: 'panel-title' }, t(factLabels[status][1])),
+              h('span', { class: 'panel-count' }, t('step4.totalCount', { count: facts.length }))
+            ]),
+            facts.length > 0 ? h('div', { class: 'facts-list' }, visible.map((fact, index) =>
+              h('div', { class: ['fact-item', kind], key: index }, [
+                h('span', { class: 'fact-number' }, index + 1),
+                renderFact(fact, t, false)
               ])
-            )
-          ) : h('div', { class: 'empty-state' }, t('step4.emptyActiveFacts')),
-          props.result.activeFacts.length > INITIAL_SHOW_COUNT && h('button', {
-            class: 'expand-btn',
-            onClick: () => { expandedActive.value = !expandedActive.value }
-          }, expandedActive.value ? t('step4.collapse') : t('step4.expandAll', { count: props.result.activeFacts.length }))
-        ]),
-        
-        // Historical Facts Tab
-        activeTab.value === 'historical' && h('div', { class: 'facts-panel historical-facts' }, [
-          h('div', { class: 'panel-header' }, [
-            h('span', { class: 'panel-title' }, t('step4.panelHistoricalFacts')),
-            h('span', { class: 'panel-count' }, t('step4.totalCount', { count: props.result.historicalFacts.length }))
-          ]),
-          props.result.historicalFacts.length > 0 ? h('div', { class: 'facts-list' },
-            (expandedHistorical.value ? props.result.historicalFacts : props.result.historicalFacts.slice(0, INITIAL_SHOW_COUNT)).map((fact, i) => 
-              h('div', { class: 'fact-item historical', key: i }, [
-                h('span', { class: 'fact-number' }, i + 1),
-                h('div', { class: 'fact-content' }, [
-                  // 尝试提取时间信息 [time - time]
-                  (() => {
-                    const timeMatch = fact.match(/^\[(.+?)\]\s*(.*)$/)
-                    if (timeMatch) {
-                      return [
-                        h('span', { class: 'fact-time' }, timeMatch[1]),
-                        h('span', { class: 'fact-text' }, timeMatch[2])
-                      ]
-                    }
-                    return h('span', { class: 'fact-text' }, fact)
-                  })()
-                ])
-              ])
-            )
-          ) : h('div', { class: 'empty-state' }, t('step4.emptyHistoricalFacts')),
-          props.result.historicalFacts.length > INITIAL_SHOW_COUNT && h('button', {
-            class: 'expand-btn',
-            onClick: () => { expandedHistorical.value = !expandedHistorical.value }
-          }, expandedHistorical.value ? t('step4.collapse') : t('step4.expandAll', { count: props.result.historicalFacts.length }))
-        ]),
-        
+            )) : h('div', { class: 'empty-state' }, t('step4.emptySearchResults')),
+            facts.length > INITIAL_SHOW_COUNT && h('button', {
+              class: 'expand-btn',
+              onClick: () => { expandedFacts.value[status] = !expandedFacts.value[status] }
+            }, expandedFacts.value[status] ? t('step4.collapse') : t('step4.expandAll', { count: facts.length }))
+          ])
+        }),
+
         // Entities Tab
         activeTab.value === 'entities' && h('div', { class: 'entities-panel' }, [
           h('div', { class: 'panel-header' }, [
@@ -1586,7 +1381,11 @@ const QuickSearchDisplay = {
   props: ['result', 'resultLength'],
   setup(props) {
     const { t } = useI18n()
-    const activeTab = ref('facts') // 'facts', 'edges', 'nodes'
+    const activeTab = ref(firstResultTab({
+      facts: props.result.facts,
+      edges: props.result.edges,
+      nodes: props.result.nodes
+    }))
     const expandedFacts = ref(false)
     const INITIAL_SHOW_COUNT = 5
     
@@ -1608,11 +1407,11 @@ const QuickSearchDisplay = {
       // Header Section
       h('div', { class: 'quicksearch-header' }, [
         h('div', { class: 'header-main' }, [
-          h('div', { class: 'header-title' }, 'Quick Search'),
+          h('div', { class: 'header-title' }, t('step4.quickSearchTitle')),
           h('div', { class: 'header-stats' }, [
             h('span', { class: 'stat-item' }, [
-              h('span', { class: 'stat-value' }, props.result.count || props.result.facts.length),
-              h('span', { class: 'stat-label' }, 'Results')
+              h('span', { class: 'stat-value' }, props.result[activeTab.value].length),
+              h('span', { class: 'stat-label' }, t('step4.resultLabel'))
             ]),
             props.resultLength && h('span', { class: 'stat-divider' }, '·'),
             props.resultLength && h('span', { class: 'stat-size' }, formatSize(props.resultLength))
@@ -1621,7 +1420,8 @@ const QuickSearchDisplay = {
         props.result.query && h('div', { class: 'header-query' }, [
           h('span', { class: 'query-label' }, t('step4.searchLabel')),
           h('span', { class: 'query-text' }, props.result.query)
-        ])
+        ]),
+        props.result.asOf && h('div', { class: 'header-query' }, t('step4.businessValidityAt', { date: props.result.asOf }))
       ]),
       
       // Tab Navigation (only show if there are edges or nodes)
@@ -1658,7 +1458,7 @@ const QuickSearchDisplay = {
             (expandedFacts.value ? props.result.facts : props.result.facts.slice(0, INITIAL_SHOW_COUNT)).map((fact, i) => 
               h('div', { class: 'fact-item', key: i }, [
                 h('span', { class: 'fact-number' }, i + 1),
-                h('div', { class: 'fact-content' }, fact)
+                renderFact(fact, t, !props.result.asOf)
               ])
             )
           ) : h('div', { class: 'empty-state' }, t('step4.emptySearchResults')),
@@ -2212,6 +2012,13 @@ watch(() => props.reportId, (newId) => {
 </script>
 
 <style scoped>
+:deep(.evidence-details) {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .saved-report {
   height: 100%;
   overflow: auto;
