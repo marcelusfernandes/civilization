@@ -11,6 +11,8 @@ from datetime import datetime
 from queue import Queue, Empty
 
 from ..config import Config
+from .graph.client import ProjectGraphClient
+from .local_graph_memory_updater import LocalGraphMemoryUpdater
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
 from ..utils.zep import (
@@ -647,11 +649,13 @@ class ZepGraphMemoryManager:
     每个模拟可以有自己的更新器实例
     """
     
-    _updaters: Dict[str, ZepGraphMemoryUpdater] = {}
+    _updaters: Dict[str, ZepGraphMemoryUpdater | LocalGraphMemoryUpdater] = {}
     _lock = threading.Lock()
     
     @classmethod
-    def create_updater(cls, simulation_id: str, graph_id: str) -> ZepGraphMemoryUpdater:
+    def create_updater(
+        cls, simulation_id: str, graph_id: str, *, local_client: ProjectGraphClient | None = None,
+    ) -> ZepGraphMemoryUpdater | LocalGraphMemoryUpdater:
         """
         为模拟创建图谱记忆更新器
         
@@ -667,10 +671,12 @@ class ZepGraphMemoryManager:
             if simulation_id in cls._updaters:
                 cls._updaters[simulation_id].stop()
             
-            updater = ZepGraphMemoryUpdater(
-                graph_id,
-                simulation_id=simulation_id,
-            )
+            if local_client is not None:
+                if local_client.graph_id != graph_id:
+                    raise ValueError("The graph memory client does not own the requested graph")
+                updater = LocalGraphMemoryUpdater(local_client, simulation_id)
+            else:
+                updater = ZepGraphMemoryUpdater(graph_id, simulation_id=simulation_id)
             updater.start()
             cls._updaters[simulation_id] = updater
             cls._stop_all_done = False
@@ -679,7 +685,7 @@ class ZepGraphMemoryManager:
             return updater
     
     @classmethod
-    def get_updater(cls, simulation_id: str) -> Optional[ZepGraphMemoryUpdater]:
+    def get_updater(cls, simulation_id: str) -> ZepGraphMemoryUpdater | LocalGraphMemoryUpdater | None:
         """获取模拟的更新器"""
         with cls._lock:
             return cls._updaters.get(simulation_id)
@@ -714,12 +720,10 @@ class ZepGraphMemoryManager:
                 updater._worker_thread and updater._worker_thread.is_alive()
             )
             if updater._running or worker_alive:
-                raise RuntimeError(
-                    f"Zep updater for {simulation_id} is still active"
-                )
+                return False
             cls._updaters.pop(simulation_id, None)
         logger.warning(
-            "Discarded incomplete Zep updater during explicit graph deletion: "
+            "Discarded incomplete graph updater during explicit graph deletion: "
             "simulation_id=%s, graph_id=%s",
             simulation_id,
             updater.graph_id,

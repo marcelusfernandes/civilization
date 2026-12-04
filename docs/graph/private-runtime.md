@@ -37,8 +37,9 @@ manifest and resumes from its last committed episode. Retry with the original
 chunk settings. A force rebuild deletes the old graph and uses a fresh ID.
 
 All graph data stays in the project's Neo4j scope. Ontology generation and
-Graphiti extraction still call the configured model endpoints. Simulation and
-reports for local graphs are unavailable during the provider transition.
+Graphiti extraction still call the configured model endpoints. Prepared local
+simulations can append activity to Graphiti. Reports for local graphs are
+unavailable during the report tool transition.
 Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
 Reset or deletion keeps a legacy reference if the necessary Cloud operation
 fails. The provider of a previously built project is retained after reset.
@@ -50,6 +51,28 @@ or `DELETE /api/graph/project/{project_id}` to delete the project and graph.
 The delete routes return 404 for an already removed reference. Active builds,
 readers, reports and simulations can block conflicting operations with 409.
 Run one Flask process for lifecycle coordination, which uses in-process locks.
+
+## Simulation memory
+
+Send `enable_graph_memory_update: true` to `POST /api/simulation/start` to
+write successful OASIS actions from the selected platforms to the project's
+graph. The default is false. Activity uses the logged UTC timestamp and
+identifies its simulation, run and platform. Document ingestion keeps its own
+checkpoint. A retry of an activity write reconciles the same durable episode
+UUID, even if the first response was lost after committing.
+
+When the rounds end or the simulation stops, the run stays in `stopping`
+until the final graph writes settle. During the drain, report generation,
+graph reset and graph deletion return a conflict. A successful run can keep
+its environment available for interviews. Use `POST /api/simulation/close-env`
+with the simulation ID to release that environment without changing the
+completed run status.
+
+If the write retry or drain limit is exhausted, the run becomes `failed` and
+its run status includes `graph_memory_incomplete: true`. Once the worker has
+stopped, reset or delete the graph, rebuild from the project's source, and
+prepare a simulation against the new graph ID. Retrying start or stop on the
+failed run cannot make its partial graph successful.
 
 ## Synthetic walkthrough
 

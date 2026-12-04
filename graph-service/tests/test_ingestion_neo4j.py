@@ -257,3 +257,85 @@ async def test_concurrent_document_retries_commit_one_episode(real_runtime, monk
     finally:
         await retry_runtime.close()
         await runtime.close()
+
+
+
+@pytest.mark.neo4j
+def test_activity_episode_survives_lost_reply_and_runtime_restart(real_runtime, monkeypatch):
+    settings, factory, llm = real_runtime
+    runtime = GraphRuntime(settings, factory)
+    graph_id, other_graph_id = (f"activity/{uuid4()}" for _ in range(2))
+    document = manifest(TEXT)
+    action = {
+        "activity_id": uuid4().hex,
+        "simulation_id": "sim_synthetic",
+        "run_id": uuid4().hex,
+        "platform": "twitter",
+        "text": f"Activity: {TEXT}",
+        "reference_time": "2025-02-04T11:35:01-03:00",
+    }
+    lost_reply = False
+
+    async def lose_first_activity_reply(project, payload):
+        nonlocal lost_reply
+        result = await ingestion.append_activity(project, payload)
+        if not lost_reply:
+            lost_reply = True
+            raise TimeoutError
+        return result
+
+    monkeypatch.setitem(ingestion.OPERATIONS, "append_activity", lose_first_activity_reply)
+
+    def post(client, operation, payload, scope=graph_id):
+        return client.post(
+            f"/v1/ingestion/{operation}",
+            headers={"Authorization": f"Bearer {settings.token}"},
+            json={"graph_id": scope, "payload": payload},
+        )
+
+    with TestClient(create_app(settings, runtime)) as client:
+        assert post(client, "append_activity", action).status_code == 404
+        initial = post(client, "initialize", document).json()
+        assert post(client, "append_activity", action).json() == {"error": "document_ingestion_incomplete"}
+        committed = post(client, "append", {
+            "ingestion_id": initial["ingestion_id"], "index": 0, "text": TEXT,
+        }).json()
+        assert post(client, "append_activity", action).status_code == 504
+
+    with TestClient(create_app(settings, runtime)) as client:
+        calls = llm.extractions
+        first = post(client, "append_activity", action).json()["episode_uuid"]
+        assert llm.extractions == calls
+        assert post(client, "append_activity", dict(action, text="Different activity")).status_code == 409
+        second = post(client, "append_activity", dict(
+            action, activity_id=uuid4().hex, platform="reddit", simulation_id="sim_other",
+        )).json()["episode_uuid"]
+        assert first != second
+        assert post(client, "status", {}).json() == {
+            key: value for key, value in committed.items() if key != "episode_uuid"
+        }
+
+        other_initial = post(client, "initialize", manifest(), other_graph_id)
+        assert other_initial.status_code == 200
+        other = post(client, "append_activity", action, other_graph_id).json()["episode_uuid"]
+        assert other not in {first, second}
+
+        async def verify():
+            project = runtime.for_project(graph_id)
+            rows, _, _ = await project.graph.driver.execute_query(
+                "MATCH (e:Episodic {group_id: $group}) "
+                "WHERE e.activity_digest IS NOT NULL "
+                "RETURN e.uuid AS uuid, e.content AS content, "
+                "e.source_description AS description, e.valid_at AS event_time",
+                group=project.group_id,
+            )
+            by_uuid = {row["uuid"]: row for row in rows}
+            assert len(rows) == len(by_uuid) == 2
+            assert set(by_uuid) == {first, second}
+            assert by_uuid[first]["description"].endswith("on twitter")
+            assert by_uuid[second]["description"].endswith("on reddit")
+            for row in rows:
+                assert row["content"] == action["text"]
+                assert row["event_time"].to_native().isoformat() == "2025-02-04T14:35:01+00:00"
+
+        client.portal.call(verify)

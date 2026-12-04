@@ -1,7 +1,9 @@
 """Exercise Civilization and the real private Graphiti API across process restarts."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from secrets import token_hex
@@ -87,7 +89,7 @@ def servers(tmp_path):
             "--bolt-uri", uri, "--password-file", str(password_file),
         ])
         start(sys.executable, "backend", backend_port, backend_url + "/health", [
-            "--service-port", str(service_port),
+            "--service-port", str(service_port), "--synthetic-simulation",
         ])
 
     try:
@@ -237,4 +239,138 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert graph_data(south_graph) == south_data
     assert backend.delete(project_url).status_code == 200
     assert backend.delete(project_url).status_code == 404
+    assert not (state / "zep-attempts.txt").exists()
+
+
+def test_local_run_waits_for_activity_on_both_platforms(servers):
+    backend, service, restart, _, state = servers
+
+    def build(region):
+        filename = f"graph-collaboration-{region}.txt"
+        project_id = success(backend.post(
+            "/api/graph/ontology/generate",
+            data={"simulation_requirement": "Discuss synthetic activity.", "project_name": region},
+            files={"files": (filename, (ROOT / "tests" / "fixtures" / filename).read_bytes(), "text/plain")},
+        ))["project_id"]
+        result = success(backend.post("/api/graph/build", json={"project_id": project_id}))
+        task_url = f"/api/graph/task/{result['task_id']}"
+        wait_until(lambda: success(backend.get(task_url))["status"] in {"completed", "failed"})
+        task = success(backend.get(task_url))
+        assert task["status"] == "completed", task
+        return project_id, task["result"]["graph_id"]
+
+    def prepare_fixture(simulation_id, project_id, graph_id, hold_rounds_open=False):
+        directory = state / "simulations" / simulation_id
+        directory.mkdir(parents=True)
+        (directory / "state.json").write_text(json.dumps({
+            "simulation_id": simulation_id, "project_id": project_id,
+            "graph_id": graph_id, "status": "ready", "config_generated": True,
+        }), encoding="utf-8")
+        (directory / "simulation_config.json").write_text(json.dumps({
+            "hold_rounds_open": hold_rounds_open,
+        }), encoding="utf-8")
+        (directory / "reddit_profiles.json").write_text("[]", encoding="utf-8")
+        (directory / "twitter_profiles.csv").write_text("", encoding="utf-8")
+        return directory
+
+    def start(simulation_id, enabled, platform="parallel", **extra):
+        return backend.post("/api/simulation/start", json={
+            "simulation_id": simulation_id, "enable_graph_memory_update": enabled, "platform": platform, **extra,
+        })
+
+    def status(simulation_id):
+        return success(backend.get(f"/api/simulation/{simulation_id}/run-status"))
+
+    def report(simulation_id):
+        return backend.post("/api/report/generate", json={"simulation_id": simulation_id})
+
+    def close(simulation_id):
+        return success(backend.post("/api/simulation/close-env", json={"simulation_id": simulation_id, "timeout": 10}))
+
+    def episodes(graph_id):
+        response = service.get(f"/fixture/episodes/{graph_id}")
+        response.raise_for_status()
+        return response.json()
+
+    def activity(graph_id):
+        return [row for row in episodes(graph_id) if row["activity"]]
+
+    def checkpoint(graph_id):
+        response = service.post("/v1/ingestion/status", headers={
+            "Authorization": f"Bearer {(state / 'fixture-token').read_text(encoding='ascii')}",
+        }, json={"graph_id": graph_id, "payload": {}})
+        response.raise_for_status()
+        return response.json()
+
+    north, north_graph = build("north")
+    south, south_graph = build("south")
+    documents = checkpoint(north_graph)
+    north_dir = prepare_fixture("sim_north", north, north_graph)
+    south_dir = prepare_fixture("sim_south", south, south_graph, hold_rounds_open=True)
+    prepare_fixture("sim_disabled", south, south_graph)
+    prepare_fixture("sim_failed", south, south_graph)
+    pause = state / "pause-activity-sim_north-reddit"
+    lost_reply = state / "lose-activity-reply-sim_north-twitter"
+    pause.touch()
+    lost_reply.touch()
+
+    assert success(start("sim_north", True))["graph_memory_update_enabled"] is True
+    assert success(start("sim_south", True, "reddit"))["graph_memory_update_enabled"] is True
+    wait_until((state / "activity-reached-sim_north-reddit").exists)
+    wait_until(lambda: status("sim_north")["runner_status"] == "stopping")
+    wait_until((south_dir / "fixture-actions-emitted").exists)
+    assert not lost_reply.exists()
+    assert len(activity(north_graph)) == 1
+    pending = report("sim_north")
+    assert pending.status_code == 409 and pending.json()["ingestion_pending"] is True
+    assert backend.post(f"/api/graph/project/{north}/reset").status_code == 409
+    assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 409
+    assert backend.delete(f"/api/graph/project/{north}").status_code == 409
+    stopped = backend.post("/api/simulation/stop", json={"simulation_id": "sim_south"})
+    assert success(stopped)["runner_status"] == "stopped"
+    south_activity = activity(south_graph)
+    assert len(south_activity) == 1 and south_activity[0]["description"].endswith("on reddit")
+    assert "sim_south" in south_activity[0]["description"]
+    assert not (south_dir / "twitter").exists()
+
+    pause.unlink()
+    wait_until(lambda: status("sim_north")["runner_status"] == "completed")
+    assert status("sim_north")["graph_memory_incomplete"] is False
+    north_activity = activity(north_graph)
+    assert len(north_activity) == 2
+    for row in north_activity:
+        platform = row["description"].rsplit(" ", 1)[-1]
+        action = json.loads((north_dir / platform / "actions.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        assert datetime.fromisoformat(row["event_time"]) == datetime.fromisoformat(action["timestamp"])
+        assert f"Synthetic {platform} activity" in row["content"]
+        assert row["uuid"] != south_activity[0]["uuid"]
+    assert {row["description"].rsplit(" ", 1)[-1] for row in north_activity} == {"twitter", "reddit"}
+    assert checkpoint(north_graph) == documents
+    assert close("sim_north")["result"]["fixture_closed"] is True
+    assert status("sim_north")["runner_status"] == "completed"
+
+    assert success(start("sim_disabled", False, "twitter"))["graph_memory_update_enabled"] is False
+    wait_until(lambda: status("sim_disabled")["runner_status"] == "completed")
+    assert status("sim_disabled")["twitter_actions_count"] == 3
+    assert activity(south_graph) == south_activity
+    assert close("sim_disabled")["result"]["fixture_closed"] is True
+
+    (state / "fail-activity-sim_failed-reddit").touch()
+    assert success(start("sim_failed", True))["graph_memory_update_enabled"] is True
+    wait_until(lambda: status("sim_failed")["runner_status"] == "failed")
+    assert status("sim_failed")["graph_memory_incomplete"] is True
+    assert "graph_timeout" in status("sim_failed")["error"]
+    assert report("sim_failed").status_code == 409
+    retry = start("sim_failed", True, force=True)
+    assert retry.status_code == 409 and retry.json()["recoverable"] is True
+    assert len(activity(south_graph)) == 2
+
+    restart()
+    assert status("sim_failed")["runner_status"] == "failed"
+    retry = start("sim_failed", False, force=True)
+    assert retry.status_code == 409 and retry.json()["recoverable"] is True
+    assert report("sim_failed").status_code == 409
+    assert backend.post(f"/api/graph/project/{south}/reset").status_code == 200
+    assert episodes(south_graph) == []
+    assert activity(north_graph) == north_activity
     assert not (state / "zep-attempts.txt").exists()

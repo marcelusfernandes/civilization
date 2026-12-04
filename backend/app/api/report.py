@@ -90,13 +90,23 @@ def generate_report():
             RunnerStatus.PAUSED,
             RunnerStatus.STOPPING,
         }
+        if (
+            run_state is not None and run_state.runner_status == RunnerStatus.FAILED
+            and getattr(run_state, "graph_memory_incomplete", False)
+        ):
+            return jsonify({
+                "success": False,
+                "error": run_state.error or "Simulation graph memory is incomplete",
+                "recoverable": True,
+            }), 409
+
         if updater is not None or (
             run_state is not None and run_state.runner_status in active_statuses
         ):
             return jsonify({
                 "success": False,
                 "error": (
-                    "Simulation or Zep graph ingestion is still active; "
+                    "Simulation or graph ingestion is still active; "
                     "wait for a terminal run status before generating a report"
                 ),
                 "ingestion_pending": updater is not None,
@@ -107,6 +117,7 @@ def generate_report():
         }
         if (
             run_state is None
+            or getattr(run_state, "graph_memory_incomplete", False)
             or run_state.runner_status not in successful_terminal_statuses
         ):
             return jsonify({
@@ -193,13 +204,14 @@ def generate_report():
                 return jsonify({
                     "success": False,
                     "error": (
-                        "Simulation or Zep graph ingestion became active; "
+                        "Simulation or graph ingestion became active; "
                         "retry after it reaches a terminal state"
                     ),
                     "ingestion_pending": refreshed_updater is not None,
                 }), 409
             if (
                 refreshed_run_state is None
+                or getattr(refreshed_run_state, "graph_memory_incomplete", False)
                 or refreshed_run_state.runner_status
                 not in successful_terminal_statuses
             ):
@@ -210,6 +222,25 @@ def generate_report():
                         "required before generating a report"
                     ),
                 }), 409
+
+            if is_local_graph(graph_id):
+                if ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id):
+                    return jsonify({
+                        "success": False,
+                        "error": "Simulation graph ingestion is pending for this project",
+                        "ingestion_pending": True,
+                    }), 409
+                for simulation in manager.list_simulations(project_id=refreshed_project.project_id):
+                    candidate = SimulationRunner.get_run_state(simulation.simulation_id)
+                    if (
+                        candidate and candidate.local_graph_id == graph_id
+                        and candidate.graph_memory_incomplete
+                    ):
+                        return jsonify({
+                            "success": False,
+                            "error": "Simulation graph memory is incomplete for this project. Reset or delete the graph before reporting.",
+                            "recoverable": True,
+                        }), 409
 
             # Cached-report reuse is now part of the same atomic barrier, so a
             # concurrent rerun cannot make the returned report stale between

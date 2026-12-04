@@ -657,7 +657,9 @@ def get_agent_names_from_config(config: Dict[str, Any]) -> Dict[int, str]:
 def fetch_new_actions_from_db(
     db_path: str,
     last_rowid: int,
-    agent_names: Dict[int, str]
+    agent_names: Dict[int, str],
+    *,
+    strict: bool = False,
 ) -> Tuple[List[Dict[str, Any]], int]:
     """
     从数据库中获取新的动作记录，并补充完整的上下文信息
@@ -676,8 +678,11 @@ def fetch_new_actions_from_db(
     new_last_rowid = last_rowid
     
     if not os.path.exists(db_path):
+        if strict:
+            raise RuntimeError("Simulation action trace database is missing")
         return actions, new_last_rowid
-    
+
+    conn = None
     try:
         conn = sqlite3.connect(db_path)
         cursor = conn.cursor()
@@ -739,10 +744,14 @@ def fetch_new_actions_from_db(
                 'action_args': simplified_args,
             })
         
-        conn.close()
     except Exception as e:
+        if strict:
+            raise RuntimeError("Could not read the simulation action trace") from e
         print(f"读取数据库动作失败: {e}")
-    
+    finally:
+        if conn is not None:
+            conn.close()
+
     return actions, new_last_rowid
 
 
@@ -1188,23 +1197,20 @@ async def run_twitter_simulation(
                     action_type=ActionType.CREATE_POST,
                     action_args={"content": content}
                 )
-                
-                if action_logger:
-                    action_logger.log_action(
-                        round_num=0,
-                        agent_id=agent_id,
-                        agent_name=agent_names.get(agent_id, f"Agent_{agent_id}"),
-                        action_type="CREATE_POST",
-                        action_args={"content": content}
-                    )
-                    total_actions += 1
-                    initial_action_count += 1
             except Exception:
                 pass
         
         if initial_actions:
             await result.env.step(initial_actions)
-            log_info(f"已发布 {len(initial_actions)} 条初始帖子")
+            actual_actions, last_rowid = fetch_new_actions_from_db(
+                db_path, last_rowid, agent_names, strict=strict_action_log,
+            )
+            if action_logger:
+                for action_data in actual_actions:
+                    action_logger.log_action(round_num=0, **action_data)
+                initial_action_count = len(actual_actions)
+                total_actions += initial_action_count
+            log_info(f"已发布 {len(actual_actions)} 条初始动作")
     
     # 记录 round 0 结束
     if action_logger:
@@ -1255,7 +1261,7 @@ async def run_twitter_simulation(
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(
-            db_path, last_rowid, agent_names
+            db_path, last_rowid, agent_names, strict=strict_action_log,
         )
         
         round_action_count = 0
@@ -1387,23 +1393,20 @@ async def run_reddit_simulation(
                         action_type=ActionType.CREATE_POST,
                         action_args={"content": content}
                     )
-                
-                if action_logger:
-                    action_logger.log_action(
-                        round_num=0,
-                        agent_id=agent_id,
-                        agent_name=agent_names.get(agent_id, f"Agent_{agent_id}"),
-                        action_type="CREATE_POST",
-                        action_args={"content": content}
-                    )
-                    total_actions += 1
-                    initial_action_count += 1
             except Exception:
                 pass
         
         if initial_actions:
             await result.env.step(initial_actions)
-            log_info(f"已发布 {len(initial_actions)} 条初始帖子")
+            actual_actions, last_rowid = fetch_new_actions_from_db(
+                db_path, last_rowid, agent_names, strict=strict_action_log,
+            )
+            if action_logger:
+                for action_data in actual_actions:
+                    action_logger.log_action(round_num=0, **action_data)
+                initial_action_count = len(actual_actions)
+                total_actions += initial_action_count
+            log_info(f"已发布 {len(actual_actions)} 条初始动作")
     
     # 记录 round 0 结束
     if action_logger:
@@ -1454,7 +1457,7 @@ async def run_reddit_simulation(
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(
-            db_path, last_rowid, agent_names
+            db_path, last_rowid, agent_names, strict=strict_action_log,
         )
         
         round_action_count = 0
@@ -1520,6 +1523,8 @@ async def main():
         help='模拟完成后立即关闭环境，不进入等待命令模式'
     )
     
+    parser.add_argument("--strict-action-log", action="store_true", help=argparse.SUPPRESS)
+
     args = parser.parse_args()
     
     # 在 main 函数开始时创建 shutdown 事件，确保整个程序都能响应退出信号
@@ -1577,14 +1582,18 @@ async def main():
     reddit_result: Optional[PlatformSimulation] = None
     
     if args.twitter_only:
-        twitter_result = await run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds)
+        twitter_result = await run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
+                                  strict_action_log=args.strict_action_log)
     elif args.reddit_only:
-        reddit_result = await run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds)
+        reddit_result = await run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
+                                  strict_action_log=args.strict_action_log)
     else:
         # 并行运行（每个平台使用独立的日志记录器）
         results = await asyncio.gather(
-            run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds),
-            run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds),
+            run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
+                                  strict_action_log=args.strict_action_log),
+            run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
+                                  strict_action_log=args.strict_action_log),
         )
         twitter_result, reddit_result = results
     

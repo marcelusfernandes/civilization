@@ -2,9 +2,11 @@
 
 import argparse
 import asyncio
+import json
 from copy import deepcopy
 import os
 from pathlib import Path
+from time import monotonic, sleep
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +29,59 @@ ONTOLOGY = {
 }
 
 
-def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
+def run_synthetic_simulation():
+    """Emit deterministic OASIS-format actions and wait for a close command."""
+    sys.path.insert(0, str(ROOT / "backend" / "scripts"))
+    from action_logger import PlatformActionLogger
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--twitter-only", action="store_true")
+    parser.add_argument("--reddit-only", action="store_true")
+    parser.add_argument("--max-rounds", type=int)
+    parser.add_argument("--strict-action-log", action="store_true")
+    args = parser.parse_args()
+    directory = args.config.parent
+    options = json.loads(args.config.read_text(encoding="utf-8"))
+    loggers = []
+    for platform, disabled in (("twitter", args.reddit_only), ("reddit", args.twitter_only)):
+        if disabled:
+            continue
+        logger = PlatformActionLogger(platform, str(directory))
+        loggers.append(logger)
+        logger.log_action(1, 1, "Ada Example", "CREATE_POST", {"content": f"Synthetic {platform} activity"})
+        logger.log_action(1, 1, "Ada Example", "DO_NOTHING")
+        logger.log_action(1, 1, "Ada Example", "CREATE_POST", {"content": "Never executed"}, success=False)
+
+    (directory / "fixture-actions-emitted").touch()
+    finish = not options.get("hold_rounds_open", False)
+    if finish:
+        for logger in loggers:
+            logger.log_simulation_end(1, 1)
+
+    env_status = directory / "env_status.json"
+    if finish:
+        env_status.write_text('{"status":"alive"}', encoding="utf-8")
+    deadline = monotonic() + 50
+    while monotonic() < deadline:
+        for path in (directory / "ipc_commands").glob("*.json"):
+            try:
+                command = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if command["command_type"] == "close_env":
+                response = directory / "ipc_responses" / path.name
+                response.write_text(json.dumps({
+                    "command_id": command["command_id"],
+                    "status": "completed",
+                    "result": {"fixture_closed": True},
+                }), encoding="utf-8")
+                env_status.write_text('{"status":"stopped"}', encoding="utf-8")
+                return
+        sleep(0.05)
+
+
+def serve_backend(port: int, service_port: int, state: Path, token_file: Path, synthetic_simulation: bool):
     sys.path.insert(0, str(ROOT / "backend"))
     os.environ.update(
         GRAPH_PROVIDER="graphiti",
@@ -61,6 +115,16 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
     ProjectManager.PROJECTS_DIR = str(state / "projects")
     SimulationManager.SIMULATION_DATA_DIR = str(state / "simulations")
     SimulationRunner.RUN_STATE_DIR = str(state / "simulations")
+    Config.OASIS_SIMULATION_DATA_DIR = SimulationRunner.RUN_STATE_DIR
+    if synthetic_simulation:
+        scripts = state / "fixture-scripts"
+        scripts.mkdir(exist_ok=True)
+        (scripts / "run_parallel_simulation.py").write_text(
+            "from runpy import run_path\n"
+            f"run_path({str(Path(__file__).resolve())!r})['run_synthetic_simulation']()\n",
+            encoding="utf-8",
+        )
+        SimulationRunner.SCRIPTS_DIR = str(scripts)
     if Config.ZEP_API_KEY is not None or Config.validate():
         raise RuntimeError(f"Invalid fixture configuration: {Config.validate()}")
     create_app().run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)
@@ -112,14 +176,35 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
                 await asyncio.sleep(0.1)
         return await original_append(project, payload)
 
+    async def controlled_append_activity(project, payload):
+        simulation_id = payload["simulation_id"]
+        platform = payload["platform"]
+        suffix = f"{simulation_id}-{platform}"
+        pause = state / f"pause-activity-{suffix}"
+        if pause.exists():
+            (state / f"activity-reached-{suffix}").touch()
+            while pause.exists():
+                await asyncio.sleep(0.05)
+        if (state / f"fail-activity-{suffix}").exists():
+            raise TimeoutError("Synthetic activity timeout")
+        result = await ingestion.append_activity(project, payload)
+        lose_reply = state / f"lose-activity-reply-{suffix}"
+        if lose_reply.exists():
+            lose_reply.unlink()
+            raise TimeoutError("Synthetic timeout after activity commit")
+        return result
+
     ingestion.OPERATIONS["append"] = controlled_append
+    ingestion.OPERATIONS["append_activity"] = controlled_append_activity
     runtime = GraphRuntime(settings, factory)
     app = create_app(settings, runtime)
 
     async def episodes(request):
         project = runtime.for_project(request.path_params["graph_id"])
         rows, _, _ = await project.graph.driver.execute_query(
-            "MATCH (e:Episodic {group_id: $group}) RETURN e.uuid AS uuid, e.content AS content",
+            "MATCH (e:Episodic {group_id: $group}) "
+            "RETURN e.uuid AS uuid, e.content AS content, e.source_description AS description, "
+            "toString(e.valid_at) AS event_time, e.activity_digest IS NOT NULL AS activity",
             group=project.group_id,
         )
         return JSONResponse([dict(row) for row in rows])
@@ -134,6 +219,7 @@ def main():
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--service-port", type=int, default=18000)
+    parser.add_argument("--synthetic-simulation", action="store_true")
     parser.add_argument("--bolt-uri", default="bolt://127.0.0.1:17687")
     parser.add_argument("--password-file", type=Path, default=ROOT / ".neo4j-password")
     parser.add_argument("--token-file", type=Path, default=ROOT / ".graph-service-token")
@@ -146,7 +232,7 @@ def main():
     os.environ["PYTHON_DOTENV_DISABLED"] = "true"
     token_file = args.token_file.resolve()
     if args.component == "backend":
-        serve_backend(args.port, args.service_port, state, token_file)
+        serve_backend(args.port, args.service_port, state, token_file, args.synthetic_simulation)
     else:
         serve_graph(args.port, state, args.bolt_uri, args.password_file.resolve(), token_file)
 

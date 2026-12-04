@@ -60,9 +60,9 @@ def _active_graph_consumers(graph_id: str) -> list[str]:
             if run_state and run_state.runner_status == RunnerStatus.FAILED:
                 # reset/delete is the explicit recovery path for an incomplete,
                 # non-replayable write. Serialize it against a retry drain.
-                ZepGraphMemoryManager.discard_inactive_updater(simulation_id)
-                SimulationRunner._graph_memory_enabled.pop(simulation_id, None)
-                continue
+                if ZepGraphMemoryManager.discard_inactive_updater(simulation_id):
+                    SimulationRunner._graph_memory_enabled.pop(simulation_id, None)
+                    continue
             active.add(simulation_id)
         finally:
             finalization_lock.release()
