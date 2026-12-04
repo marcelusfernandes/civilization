@@ -10,6 +10,7 @@ from graphiti_core.nodes import EpisodeType
 
 from .episode_writer import episode_uuid
 from .ontology import extraction_types
+from .project_state import project_lock
 from .protocol import Operation, OperationError
 from .runtime import ProjectGraph
 
@@ -81,21 +82,22 @@ async def initialize(project: ProjectGraph, payload: dict) -> dict:
 
     # The source time of the first successful initialization is authoritative.
     # A retry may propose a new wall-clock time without changing the manifest.
-    rows, _, _ = await project.graph.driver.execute_query(
-        "MERGE (g:CivilizationGraph {group_id: $group_id}) "
-        "ON CREATE SET g += $initial "
-        "RETURN properties(g) AS marker",
-        group_id=project.group_id,
-        initial={
-            "ingestion_id": str(uuid4()),
-            "fingerprint": fingerprint,
-            "ontology": ontology_json,
-            "chunk_digests": digests,
-            "source_description": description,
-            "reference_time": reference_time,
-            "completed_count": 0,
-        },
-    )
+    async with project_lock(project):
+        rows, _, _ = await project.graph.driver.execute_query(
+            "MERGE (g:CivilizationGraph {group_id: $group_id}) "
+            "ON CREATE SET g += $initial "
+            "RETURN properties(g) AS marker",
+            group_id=project.group_id,
+            initial={
+                "ingestion_id": str(uuid4()),
+                "fingerprint": fingerprint,
+                "ontology": ontology_json,
+                "chunk_digests": digests,
+                "source_description": description,
+                "reference_time": reference_time,
+                "completed_count": 0,
+            },
+        )
     marker = rows[0]["marker"]
     if marker.get("fingerprint") != fingerprint:
         raise OperationError(409, "ingestion_conflict")
@@ -112,6 +114,11 @@ async def append(project: ProjectGraph, payload: dict) -> dict:
     if set(payload) != {"ingestion_id", "index", "text"} or type(payload["index"]) is not int:
         raise OperationError(400, "invalid_ingestion_payload")
     text = _text(payload["text"])
+    async with project_lock(project):
+        return await _append(project, payload, text)
+
+
+async def _append(project: ProjectGraph, payload: dict, text: bytes) -> dict:
     marker = await _marker(project)
     if payload["ingestion_id"] != marker["ingestion_id"]:
         raise OperationError(409, "ingestion_conflict")
