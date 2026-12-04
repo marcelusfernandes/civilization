@@ -9,7 +9,7 @@
     }
   },
   "merge": {
-    "default": "human",
+    "default": "auto",
     "allow_issue_override": true
   },
   "base": "main",
@@ -24,13 +24,13 @@
     "build": "npm run build"
   },
   "layers": {
-    "merge": false,
-    "review": false,
+    "merge": true,
+    "review": true,
     "qa": false,
     "worktrees": false,
     "decisions": false,
     "templates": false,
-    "ci": false,
+    "ci": true,
     "githooks": false,
     "docs": false
   }
