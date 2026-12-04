@@ -6,11 +6,13 @@ from contextvars import ContextVar
 from copy import deepcopy
 import json
 import os
+import re
 from pathlib import Path
 import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
+REPORT_QUESTION = "Which partnership took shape?"
 ONTOLOGY = {
     "entity_types": [
         {"name": "Person", "description": "Individual", "attributes": [
@@ -60,9 +62,39 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
     zep._cached_zep_client = reject_zep
 
     from app.services import oasis_profile_generator, simulation_config_generator
+    from app.services.report_agent import ReportManager
     from app.services.simulation_manager import SimulationManager
     from app.services.simulation_runner import SimulationRunner
-    LLMClient.chat_json = lambda self, *args, **kwargs: deepcopy(ONTOLOGY)
+    def record_report_prompt(prompt):
+        with (state / "report-prompts.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(prompt) + "\n")
+
+    def model_json(_client, *, messages, **_kwargs):
+        prompt = messages[-1]["content"]
+        if '"evidence_status"' in prompt:
+            record_report_prompt(prompt)
+            return {"title": "Synthetic report", "summary": "", "sections": [{"title": "Findings"}]}
+        if REPORT_QUESTION in prompt and "sub_queries" in messages[0]["content"]:
+            return {"sub_queries": ["Research alliance"]}
+        return deepcopy(ONTOLOGY)
+
+    def model_chat(_client, *, messages, **_kwargs):
+        observations = [message["content"] for message in messages[2:] if message["role"] == "user"]
+        chat = messages[1]["content"] == REPORT_QUESTION
+        tools = ["quick_search"] if chat else ["quick_search", "panorama_search", "insight_forge"]
+        if len(observations) < len(tools):
+            return "<tool_call>" + json.dumps({
+                "name": tools[len(observations)], "parameters": {"query": REPORT_QUESTION},
+            }) + "</tool_call>"
+        evidence = "\n".join(observations)
+        record_report_prompt(evidence)
+        match = re.search(r"^(.+) \[graph evidence ", evidence, re.MULTILINE)
+        answer = match[1] if match else "No matching facts."
+        return answer if chat else "Final Answer: " + answer
+
+    LLMClient.chat_json = model_json
+    LLMClient.chat = model_chat
+
     def profile_fixture(_client, *, messages, **kwargs):
         prompt = messages[-1]["content"]
         with (state / "profile-prompts.jsonl").open("a", encoding="utf-8") as log:
@@ -80,6 +112,8 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
 
     oasis_profile_generator.create_chat_completion = profile_fixture
     simulation_config_generator.SimulationConfigGenerator._call_llm_with_retry = config_fixture
+    Config.UPLOAD_FOLDER = str(state / "uploads")
+    ReportManager.REPORTS_DIR = str(state / "uploads" / "reports")
     Config.OASIS_SIMULATION_DATA_DIR = str(state / "simulations")
     ProjectManager.PROJECTS_DIR = str(state / "projects")
     ReportManager.REPORTS_DIR = str(state / "reports")
@@ -124,6 +158,16 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
             if response_model.__name__ == "ExtractedEdges":
                 for edge in result["edges"]:
                     edge["fact"] += f" Project evidence {scope.get()}."
+                historical = result["edges"][0]
+                result["edges"].append(dict(
+                    historical, fact=f"Ada Example advises the Synthetic Observatory. Project evidence {scope.get()}.",
+                    valid_at="2025-01-01T00:00:00+00:00", invalid_at=None,
+                ))
+            elif response_model.__name__ == "BatchEdgeTimestamps":
+                timestamps = result["timestamps"]
+                result["timestamps"] = [
+                    *timestamps, {"valid_at": "2025-01-01T00:00:00+00:00", "invalid_at": None},
+                ]
             return result
 
     def factory(settings, resources):
