@@ -5,6 +5,7 @@ from datetime import datetime
 from functools import wraps
 import re
 
+from graphiti_core.search.search_config_recipes import COMBINED_HYBRID_SEARCH_RRF
 from neo4j.time import Date, DateTime, Duration, Time
 
 from .project_state import project_lock
@@ -266,6 +267,48 @@ async def search(project, payload):
 
 
 @_existing_graph
+async def search_hybrid(project, payload):
+    """Rank project nodes and facts using Graphiti BM25 and cosine similarity."""
+    query = _string(payload, "query", 1024)
+    scope = payload.get("scope", "both")
+    if scope not in ("nodes", "edges", "both"):
+        raise OperationError(400, "invalid_scope")
+    config = COMBINED_HYBRID_SEARCH_RRF.model_copy(deep=True)
+    config.limit = _limit(payload, 20)
+    config.community_config = None
+    config.episode_config = None
+    if scope == "nodes":
+        config.edge_config = None
+    if scope == "edges":
+        config.node_config = None
+    matches = await project.graph.search_(query, config=config, group_ids=[project.group_id])
+
+    # Reapply the scoped read rules to physical records, including both edge endpoints.
+    # Graphiti applies group_ids to the relationship, but corrupt attachments can
+    # still connect a foreign entity. Hydration also preserves the public read shape.
+    ranked_nodes = [node.uuid for node in matches.nodes if node.group_id == project.group_id]
+    ranked_edges = [edge.uuid for edge in matches.edges if edge.group_id == project.group_id]
+    result = {"nodes": [], "edges": []}
+    if ranked_nodes:
+        rows = await _query(project, f"""
+            {_NODE} AND n.uuid IN $ranked
+            {_DISTINCT_NODES}
+            RETURN uuid, {_NODE_FIELDS}
+        """, ranked=ranked_nodes)
+        nodes = {row["uuid"]: _node(row) for row in rows}
+        result["nodes"] = [nodes[uuid] for uuid in dict.fromkeys(ranked_nodes) if uuid in nodes]
+    if ranked_edges:
+        rows = await _query(project, f"""
+            {_EDGE} AND e.uuid IN $ranked
+            {_DISTINCT_EDGES}
+            RETURN uuid, {_EDGE_FIELDS}
+        """, ranked=ranked_edges)
+        edges = {row["uuid"]: _edge(row, names=True) for row in rows}
+        result["edges"] = [edges[uuid] for uuid in dict.fromkeys(ranked_edges) if uuid in edges]
+    return result
+
+
+@_existing_graph
 async def statistics(project, _payload):
     """Return unique node/edge counts and distributions by ontology type."""
     node_counts = await _query(project, f"""
@@ -320,6 +363,7 @@ OPERATIONS: dict[str, Operation] = {
     "get_edge": get_edge,
     "neighborhood": neighborhood,
     "search": search,
+    "search_hybrid": search_hybrid,
     "statistics": statistics,
     "delete": delete,
 }

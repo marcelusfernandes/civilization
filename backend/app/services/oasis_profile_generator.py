@@ -26,7 +26,9 @@ from ..utils.zep import (
     is_retryable_zep_error,
     normalize_zep_search_query,
 )
-from .zep_entity_reader import EntityNode, ZepEntityReader
+from .entity_reader import EntityNode
+from .graph.client import GraphServiceError
+from .graph.reads import ProjectGraphReads
 
 logger = get_logger('civilization.oasis_profile')
 
@@ -246,7 +248,9 @@ class OasisProfileGenerator:
         base_url: Optional[str] = None,
         model_name: Optional[str] = None,
         zep_api_key: Optional[str] = None,
-        graph_id: Optional[str] = None
+        graph_id: Optional[str] = None,
+        *,
+        graph_reads: ProjectGraphReads | None = None,
     ):
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
@@ -264,8 +268,9 @@ class OasisProfileGenerator:
         self.zep_api_key = zep_api_key or Config.ZEP_API_KEY
         self.zep_client = None
         self.graph_id = graph_id
+        self.graph_reads = graph_reads
         
-        if self.zep_api_key:
+        if self.graph_reads is None and self.zep_api_key:
             try:
                 self.zep_client = get_zep_client(self.zep_api_key)
             except Exception as e:
@@ -295,9 +300,8 @@ class OasisProfileGenerator:
         user_name = self._generate_username(name)
         
         # 构建上下文信息
-        context = self._build_entity_context(entity)
-        
         if use_llm:
+            context = self._build_entity_context(entity)
             # 使用LLM生成详细人设
             profile_data = self._generate_profile_with_llm(
                 entity_name=name,
@@ -345,6 +349,23 @@ class OasisProfileGenerator:
         suffix = random.randint(100, 999)
         return f"{username}_{suffix}"
     
+    def _search_graph_for_entity(self, entity: EntityNode) -> Dict[str, Any]:
+        if self.graph_reads is None:
+            return self._search_zep_for_entity(entity)
+        query = t("progress.zepSearchQuery", name=entity.name)
+        matches = self.graph_reads.search_hybrid(query, limit=30)
+        facts = [edge["fact"] for edge in matches["edges"] if edge["fact"]]
+        summaries = []
+        for node in matches["nodes"]:
+            if node["summary"]:
+                summaries.append(node["summary"])
+            if node["name"] and node["uuid"] != entity.uuid:
+                summaries.append(f"相关实体: {node['name']}")
+        return {
+            "facts": list(dict.fromkeys(facts)),
+            "node_summaries": list(dict.fromkeys(summaries)),
+        }
+
     def _search_zep_for_entity(self, entity: EntityNode) -> Dict[str, Any]:
         """
         使用Zep图谱混合搜索功能获取实体相关的丰富信息
@@ -516,16 +537,16 @@ class OasisProfileGenerator:
                 context_parts.append("### 关联实体信息\n" + "\n".join(related_info))
         
         # 4. 使用Zep混合检索获取更丰富的信息
-        zep_results = self._search_zep_for_entity(entity)
+        search_results = self._search_graph_for_entity(entity)
         
-        if zep_results.get("facts"):
+        if search_results.get("facts"):
             # 去重：排除已存在的事实
-            new_facts = [f for f in zep_results["facts"] if f not in existing_facts]
+            new_facts = [f for f in search_results["facts"] if f not in existing_facts]
             if new_facts:
-                context_parts.append("### Zep检索到的事实信息\n" + "\n".join(f"- {f}" for f in new_facts[:15]))
+                context_parts.append("### 图谱检索到的事实信息\n" + "\n".join(f"- {f}" for f in new_facts[:15]))
         
-        if zep_results.get("node_summaries"):
-            context_parts.append("### Zep检索到的相关节点\n" + "\n".join(f"- {s}" for s in zep_results["node_summaries"][:10]))
+        if search_results.get("node_summaries"):
+            context_parts.append("### 图谱检索到的相关节点\n" + "\n".join(f"- {s}" for s in search_results["node_summaries"][:10]))
         
         return "\n\n".join(context_parts)
     
@@ -980,6 +1001,8 @@ class OasisProfileGenerator:
                 
                 return idx, profile, None
                 
+            except GraphServiceError:
+                raise
             except Exception as e:
                 logger.error(f"生成实体 {entity.name} 的人设失败: {str(e)}")
                 # 创建一个基础profile
@@ -1035,6 +1058,8 @@ class OasisProfileGenerator:
                     else:
                         logger.info(f"[{current}/{total}] 成功生成人设: {entity.name} ({entity_type})")
                         
+                except GraphServiceError:
+                    raise
                 except Exception as e:
                     logger.error(f"处理实体 {entity.name} 时发生异常: {str(e)}")
                     with lock:

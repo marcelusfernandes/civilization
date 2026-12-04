@@ -9,8 +9,12 @@ from contextlib import nullcontext
 from flask import request, jsonify, send_file
 
 from . import simulation_bp
+from .graph import _graph_service_failure, _local_graph_client, _require_local_graph_owner
 from ..config import Config
+from ..services.graph.client import GraphServiceError
+from ..services.graph.entity_reader import GraphEntityReader
 from ..services.graph.lifecycle import is_local_graph
+from ..services.graph.reads import ProjectGraphReads
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
@@ -22,7 +26,9 @@ from ..services.simulation_runner import (
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
-from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
+from ..utils.zep_lifecycle import (
+    get_graph_readers, graph_lifecycle_lock, register_graph_reader, unregister_graph_reader,
+)
 from ..models.project import ProjectManager
 
 logger = get_logger('civilization.api.simulation')
@@ -74,6 +80,17 @@ def optimize_interview_prompt(prompt: str) -> str:
     return f"{INTERVIEW_PROMPT_PREFIX}{prompt}"
 
 
+def _local_entity_reader(graph_id: str, *, project_id: str | None = None) -> GraphEntityReader:
+    _require_local_graph_owner(graph_id, project_id=project_id)
+    return GraphEntityReader(ProjectGraphReads(_local_graph_client(graph_id)))
+
+
+def _entity_reader(graph_id: str):
+    if is_local_graph(graph_id):
+        return _local_entity_reader(graph_id)
+    return ZepEntityReader()
+
+
 # ============== 实体读取接口 ==============
 
 @simulation_bp.route('/entities/<graph_id>', methods=['GET'])
@@ -88,10 +105,7 @@ def get_graph_entities(graph_id: str):
         enrich: 是否获取相关边信息（默认true）
     """
     try:
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
-
-        if not Config.ZEP_API_KEY:
+        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
                 "error": t('api.zepApiKeyMissing')
@@ -103,7 +117,7 @@ def get_graph_entities(graph_id: str):
         
         logger.info(f"获取图谱实体: graph_id={graph_id}, entity_types={entity_types}, enrich={enrich}")
         
-        reader = ZepEntityReader()
+        reader = _entity_reader(graph_id)
         result = reader.filter_defined_entities(
             graph_id=graph_id,
             defined_entity_types=entity_types,
@@ -115,6 +129,8 @@ def get_graph_entities(graph_id: str):
             "data": result.to_dict()
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         logger.error(f"获取图谱实体失败: {str(e)}")
         return jsonify({
@@ -128,16 +144,13 @@ def get_graph_entities(graph_id: str):
 def get_entity_detail(graph_id: str, entity_uuid: str):
     """获取单个实体的详细信息"""
     try:
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
-
-        if not Config.ZEP_API_KEY:
+        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
                 "error": t('api.zepApiKeyMissing')
             }), 500
         
-        reader = ZepEntityReader()
+        reader = _entity_reader(graph_id)
         entity = reader.get_entity_with_context(graph_id, entity_uuid)
         
         if not entity:
@@ -151,6 +164,8 @@ def get_entity_detail(graph_id: str, entity_uuid: str):
             "data": entity.to_dict()
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         logger.error(f"获取实体详情失败: {str(e)}")
         return jsonify({
@@ -164,10 +179,7 @@ def get_entity_detail(graph_id: str, entity_uuid: str):
 def get_entities_by_type(graph_id: str, entity_type: str):
     """获取指定类型的所有实体"""
     try:
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
-
-        if not Config.ZEP_API_KEY:
+        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
             return jsonify({
                 "success": False,
                 "error": t('api.zepApiKeyMissing')
@@ -175,7 +187,7 @@ def get_entities_by_type(graph_id: str, entity_type: str):
         
         enrich = request.args.get('enrich', 'true').lower() == 'true'
         
-        reader = ZepEntityReader()
+        reader = _entity_reader(graph_id)
         entities = reader.get_entities_by_type(
             graph_id=graph_id,
             entity_type=entity_type,
@@ -191,6 +203,8 @@ def get_entities_by_type(graph_id: str, entity_type: str):
             }
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         logger.error(f"获取实体失败: {str(e)}")
         return jsonify({
@@ -250,7 +264,9 @@ def create_simulation():
         
         graph_id = data.get('graph_id') or project.graph_id
         if is_local_graph(project.graph_id) or is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+            if graph_id != project.graph_id:
+                raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
+            _require_local_graph_owner(graph_id, project_id=project_id)
 
         if not graph_id:
             return jsonify({
@@ -271,6 +287,8 @@ def create_simulation():
             "data": state.to_dict()
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         logger.error(f"创建模拟失败: {str(e)}")
         return jsonify({
@@ -464,8 +482,19 @@ def prepare_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
         
-        if is_local_graph(state.graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+        # 从项目获取必要信息
+        project = ProjectManager.get_project(state.project_id)
+        if not project:
+            return jsonify({
+                "success": False,
+                "error": t('api.projectNotFound', id=state.project_id)
+            }), 404
+
+        local_reader = None
+        if is_local_graph(project.graph_id) or is_local_graph(state.graph_id):
+            if state.graph_id != project.graph_id:
+                raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
+            local_reader = _local_entity_reader(state.graph_id, project_id=state.project_id)
 
         # 检查是否强制重新生成
         force_regenerate = data.get('force_regenerate', False)
@@ -491,14 +520,6 @@ def prepare_simulation():
             else:
                 logger.info(f"模拟 {simulation_id} 未准备完成，将启动准备任务")
         
-        # 从项目获取必要信息
-        project = ProjectManager.get_project(state.project_id)
-        if not project:
-            return jsonify({
-                "success": False,
-                "error": t('api.projectNotFound', id=state.project_id)
-            }), 404
-        
         # 获取模拟需求
         simulation_requirement = project.simulation_requirement or ""
         if not simulation_requirement:
@@ -518,7 +539,7 @@ def prepare_simulation():
         # 这样前端在调用prepare后立即就能获取到预期Agent总数
         try:
             logger.info(f"同步获取实体数量: graph_id={state.graph_id}")
-            reader = ZepEntityReader()
+            reader = local_reader or ZepEntityReader()
             # 快速读取实体（不需要边信息，只统计数量）
             filtered_preview = reader.filter_defined_entities(
                 graph_id=state.graph_id,
@@ -533,24 +554,29 @@ def prepare_simulation():
             logger.warning(f"同步获取实体数量失败（将在后台任务中重试）: {e}")
             # 失败不影响后续流程，后台任务会重新获取
         
-        # 创建异步任务
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="simulation_prepare",
-            metadata={
-                "simulation_id": simulation_id,
-                "project_id": state.project_id
-            }
-        )
-        
-        # 更新模拟状态（包含预先获取的实体数量）
-        state.status = SimulationStatus.PREPARING
-        manager._save_simulation_state(state)
-        
+        reader_id = f"prepare:{simulation_id}"
+        graph_guard = graph_lifecycle_lock(state.graph_id) if local_reader else nullcontext()
+        with graph_guard:
+            if local_reader:
+                _require_local_graph_owner(state.graph_id, project_id=state.project_id)
+                if reader_id in get_graph_readers(state.graph_id):
+                    raise GraphServiceError("Simulation preparation is already in progress.", status=409, code="preparation_in_progress")
+            task_id = task_manager.create_task(
+                task_type="simulation_prepare",
+                metadata={"simulation_id": simulation_id, "project_id": state.project_id},
+            )
+            state.status = SimulationStatus.PREPARING
+            manager._save_simulation_state(state)
+            if local_reader:
+                register_graph_reader(state.graph_id, reader_id)
+
         # Capture locale before spawning background thread
         current_locale = get_locale()
 
         # 定义后台任务
+        graph_id = state.graph_id
+
         def run_prepare():
             set_locale(current_locale)
             try:
@@ -633,34 +659,42 @@ def prepare_simulation():
                     defined_entity_types=entity_types_list,
                     use_llm_for_profiles=use_llm_for_profiles,
                     progress_callback=progress_callback,
-                    parallel_profile_count=parallel_profile_count
+                    parallel_profile_count=parallel_profile_count,
+                    graph_reader=local_reader,
                 )
 
-                if result_state.status == SimulationStatus.FAILED:
-                    task_manager.fail_task(
-                        task_id,
-                        result_state.error or "模拟准备失败"
-                    )
-                else:
-                    task_manager.complete_task(
-                        task_id,
-                        result=result_state.to_simple_dict()
-                    )
-                
             except Exception as e:
-                logger.error(f"准备模拟失败: {str(e)}")
-                task_manager.fail_task(task_id, str(e))
-                
-                # 更新模拟状态为失败
-                state = manager.get_simulation(simulation_id)
-                if state:
-                    state.status = SimulationStatus.FAILED
-                    state.error = str(e)
-                    manager._save_simulation_state(state)
-        
+                logger.error(f"准备模拟失败: {e}")
+                failed_state = manager.get_simulation(simulation_id)
+                if failed_state:
+                    failed_state.status = SimulationStatus.FAILED
+                    failed_state.error = str(e)
+                    manager._save_simulation_state(failed_state)
+                error = str(e) or type(e).__name__
+            else:
+                error = None
+                if result_state.status == SimulationStatus.FAILED:
+                    error = result_state.error or "模拟准备失败"
+            finally:
+                if local_reader:
+                    unregister_graph_reader(graph_id, reader_id)
+
+            if error is None:
+                task_manager.complete_task(task_id, result=result_state.to_simple_dict())
+            else:
+                task_manager.fail_task(task_id, error)
+
         # 启动后台线程
-        thread = threading.Thread(target=run_prepare, daemon=True)
-        thread.start()
+        try:
+            threading.Thread(target=run_prepare, daemon=True).start()
+        except RuntimeError as e:
+            if local_reader:
+                unregister_graph_reader(graph_id, reader_id)
+            state.status = SimulationStatus.FAILED
+            state.error = str(e)
+            manager._save_simulation_state(state)
+            task_manager.fail_task(task_id, str(e))
+            raise
         
         return jsonify({
             "success": True,
@@ -675,6 +709,8 @@ def prepare_simulation():
             }
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except ValueError as e:
         return jsonify({
             "success": False,
@@ -1457,9 +1493,6 @@ def generate_profiles():
         data = request.get_json() or {}
         
         graph_id = data.get('graph_id')
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
-
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -1470,7 +1503,7 @@ def generate_profiles():
         use_llm = data.get('use_llm', True)
         platform = data.get('platform', 'reddit')
         
-        reader = ZepEntityReader()
+        reader = _entity_reader(graph_id)
         filtered = reader.filter_defined_entities(
             graph_id=graph_id,
             defined_entity_types=entity_types,
@@ -1483,7 +1516,10 @@ def generate_profiles():
                 "error": t('api.noMatchingEntities')
             }), 400
         
-        generator = OasisProfileGenerator()
+        generator = (
+            OasisProfileGenerator(graph_reads=reader.reads)
+            if isinstance(reader, GraphEntityReader) else OasisProfileGenerator()
+        )
         profiles = generator.generate_profiles_from_entities(
             entities=filtered.entities,
             use_llm=use_llm
@@ -1506,6 +1542,8 @@ def generate_profiles():
             }
         })
         
+    except GraphServiceError as e:
+        return _graph_service_failure(e)
     except Exception as e:
         logger.error(f"生成Profile失败: {str(e)}")
         return jsonify({
