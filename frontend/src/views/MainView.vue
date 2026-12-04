@@ -141,11 +141,11 @@ const statusClass = computed(() => {
 })
 
 const statusText = computed(() => {
-  if (error.value) return 'Error'
-  if (currentPhase.value >= 2) return 'Ready'
-  if (currentPhase.value === 1) return 'Building Graph'
-  if (currentPhase.value === 0) return 'Generating Ontology'
-  return 'Initializing'
+  if (error.value) return t('common.error')
+  if (currentPhase.value >= 2) return t('common.ready')
+  if (currentPhase.value === 1) return t('step1.graphRagBuild')
+  if (currentPhase.value === 0) return t('step1.ontologyGenerating')
+  return t('common.loading')
 })
 
 // --- Helpers ---
@@ -208,8 +208,8 @@ const handleNewProject = async () => {
   try {
     loading.value = true
     currentPhase.value = 0
-    ontologyProgress.value = { message: 'Uploading and analyzing docs...' }
-    addLog('Starting ontology generation: Uploading files...')
+    ontologyProgress.value = { message: t('step1.analyzingDocs') }
+    addLog(t('step1.analyzingDocs'))
     
     const formData = new FormData()
     pending.files.forEach(f => formData.append('files', f))
@@ -259,9 +259,6 @@ const loadProject = async () => {
       } else if (res.data.status === 'failed') {
         currentPhase.value = 1
         error.value = res.data.error
-      } else if (res.data.status === 'graph_building' && res.data.graph_build_task_id) {
-        currentPhase.value = 1
-        startPollingTask(res.data.graph_build_task_id)
       } else if (res.data.status === 'graph_completed' && res.data.graph_id) {
         currentPhase.value = 2
         await loadGraph(res.data.graph_id)
@@ -293,8 +290,8 @@ const startBuildGraph = async () => {
   error.value = ''
   try {
     currentPhase.value = 1
-    buildProgress.value = { progress: 0, message: 'Starting build...' }
-    addLog('Initiating graph build...')
+    buildProgress.value = { progress: 0, message: t('progress.startBuildingGraph') }
+    addLog(t('progress.startBuildingGraph'))
     
     const res = await buildGraph({ project_id: currentProjectId.value })
     if (res.success) {
@@ -309,15 +306,15 @@ const startBuildGraph = async () => {
         }
       }
 
-      addLog(`Graph build task started. Task ID: ${res.data.task_id}`)
+      addLog(t('api.graphBuildStarted', { taskId: res.data.task_id }))
       startPollingTask(res.data.task_id)
     } else {
       error.value = res.error
-      addLog(`Error starting build: ${res.error}`)
+      addLog(t('progress.buildFailed', { error: res.error }))
     }
   } catch (err) {
     error.value = err.message
-    addLog(`Exception in startBuildGraph: ${err.message}`)
+    addLog(t('progress.buildFailed', { error: err.message }))
   }
 }
 
@@ -364,7 +361,7 @@ const pollTaskStatus = async (taskId) => {
       buildProgress.value = { progress: task.progress || 0, message: task.message }
       
       if (task.status === 'completed') {
-        addLog('Graph build task completed.')
+        addLog(t('progress.graphBuildComplete'))
         stopPolling()
         stopGraphPolling() // Stop polling, do final load
         currentPhase.value = 2
@@ -378,7 +375,6 @@ const pollTaskStatus = async (taskId) => {
       } else if (task.status === 'failed') {
         stopPolling()
         error.value = task.message || task.error
-        addLog(`Graph build task failed: ${task.error}`)
       }
     }
   } catch (e) {
@@ -393,12 +389,12 @@ const loadGraph = async (graphId) => {
     const res = await getGraphData(graphId)
     if (res.success) {
       graphData.value = res.data
-      addLog('Graph data loaded successfully.')
+      addLog(t('log.graphDataLoadSuccess'))
     } else {
-      addLog(`Failed to load graph data: ${res.error}`)
+      addLog(t('log.graphLoadFailed', { error: res.error }))
     }
   } catch (e) {
-    addLog(`Exception loading graph: ${e.message}`)
+    addLog(t('log.graphLoadFailed', { error: e.message }))
   } finally {
     graphLoading.value = false
   }

@@ -87,9 +87,15 @@ def _local_graph_client(graph_id):
     return GraphServiceClient.from_config(current_app.config).for_project(graph_id)
 
 
+def _graph_service_message(error: GraphServiceError) -> str:
+    key = f"graphServiceErrors.{error.code}"
+    message = t(key)
+    return str(error) if message == key else message
+
+
 def _graph_service_failure(error):
     status = error.status if error.status in {404, 409} else 503
-    return jsonify({"success": False, "error": str(error), "code": error.code}), status
+    return jsonify({"success": False, "error": _graph_service_message(error), "code": error.code}), status
 
 
 def _require_local_graph_owner(graph_id: str, *, project_id: str | None = None) -> None:
@@ -834,7 +840,7 @@ def _build_graph_impl():
                 with _project_build_lock(project_id):
                     project.status = ProjectStatus.FAILED
                     project.error = (
-                        f"{e} ({e.code})" if isinstance(e, GraphServiceError) and e.code else str(e)
+                        _graph_service_message(e) if isinstance(e, GraphServiceError) else str(e)
                     )
                     ProjectManager.save_project(project)
 

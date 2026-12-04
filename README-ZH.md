@@ -12,7 +12,7 @@ Civilization 用多智能体模拟个人和组织对变化可能做出的反应�
 
 1. 语言模型定义需要提取的实体与关系类型，Graphiti 根据上传的文本构建知识图谱，并将图谱存储在 Neo4j 中。
 2. Civilization 根据图谱生成智能体档案、初始帖子和活动时间表。
-3. [OASIS](https://github.com/camel-ai/oasis) 在模拟的 Twitter 和 Reddit 环境中运行。智能体的行为可以实时更新图谱。
+3. [OASIS](https://github.com/camel-ai/oasis) 在模拟的 Twitter 和 Reddit 环境中运行。轮数设置旁的复选框默认启用，将成功的模拟活动保存到图谱供报告检索。关闭后，本轮活动不会写入图谱。
 4. 报告智能体检索图谱，并可采访模拟参与者，撰写分析报告。
 5. 你可以就报告继续提问，也可以在模拟环境开放期间与单个智能体对话。
 
@@ -23,10 +23,10 @@ Civilization 用多智能体模拟个人和组织对变化可能做出的反应�
 ```sh
 git clone https://github.com/marcelusfernandes/civilization.git
 cd civilization
-cp .env.example .env
+[ -e .env ] || cp .env.example .env
 ```
 
-如果使用 PowerShell，最后一条命令可使用 `Copy-Item .env.example .env`。在启动服务前编辑根目录的 `.env`。
+如果使用 PowerShell，最后一条命令可使用 `if (-not (Test-Path .env)) { Copy-Item .env.example .env }`。在启动服务前编辑根目录的 `.env`。
 
 | 配置项 | 用途 |
 | --- | --- |
@@ -35,13 +35,14 @@ cp .env.example .env
 | `LLM_MODEL_NAME` | 该接口支持的模型名称 |
 | `LLM_BOOST_API_KEY`、`LLM_BOOST_BASE_URL`、`LLM_BOOST_MODEL_NAME` | 双平台并行模拟时为 Reddit 单独配置的可选模型。若两个平台共用主模型，请保留这三行的注释。 |
 
-上传的文本和模拟活动可能会发送给外部服务。请确保有权分享这些材料，首次运行时建议减少轮数，观察用量与费用。
+Neo4j 在本地保存图谱。应用的聊天模型负责本体生成、模拟和报告。Graphiti 单独配置生成和嵌入接口，上传的文本和模拟活动可能会发送到外部模型服务。请确保有权分享这些材料，首次运行时建议减少轮数，观察用量与费用。
 
-按照[本地设置说明](docs/graph/private-runtime.md#configure-local-development)启动 Neo4j 和私有图谱服务。
+按照[中文本地设置说明](docs/graph/setup-zh.md#本机开发)启动 Neo4j 和私有图谱服务。
 
 ```sh
 uv sync --project backend --python 3.11 --locked
-npm run setup
+npm ci
+npm ci --prefix frontend
 npm run dev
 ```
 
@@ -49,7 +50,7 @@ npm run dev
 
 ## Docker 部署
 
-参照[私有图谱服务指南](docs/graph/private-runtime.md)配置模型接口和密钥文件。执行 `docker compose up --build -d --wait` 启动应用、Graphiti 和 Neo4j。应用映射 3000 和 5001 端口，并将项目数据保存在 `backend/uploads`。执行 `docker compose down` 停止服务。
+参照[中文 Compose 设置指南](docs/graph/setup-zh.md#docker-compose)配置模型接口和密钥文件。执行 `docker compose up --build -d --wait` 启动应用、Graphiti 和 Neo4j。应用映射 3000 和 5001 端口，并将项目数据保存在 `backend/uploads`。执行 `docker compose down` 停止服务并保留数据。参见[备份与恢复](docs/graph/setup-zh.md#备份与恢复)和[旧项目恢复](docs/graph/setup-zh.md#旧项目恢复)。
 
 [镜像工作流](.github/workflows/docker-image.yml) 在推送标签或从默认分支手动选择发布时，将镜像发布至 `ghcr.io/marcelusfernandes/civilization`。首次发布前也可以在本地构建。
 

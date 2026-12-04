@@ -769,6 +769,9 @@ def setup_signal_handlers():
 
 
 if __name__ == "__main__":
+    # Redirected Windows streams can default to a code page without CJK glyphs.
+    if os.name == "nt" and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     setup_signal_handlers()
     try:
         asyncio.run(main())

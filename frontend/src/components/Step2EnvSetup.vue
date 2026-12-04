@@ -509,6 +509,12 @@
             </Transition>
           </div>
 
+          <label class="graph-memory-setting">
+            <input v-model="enableGraphMemoryUpdate" type="checkbox" aria-describedby="graph-memory-description">
+            {{ $t('step2.graphMemoryUpdate') }}
+          </label>
+          <p id="graph-memory-description" class="description">{{ $t('step2.graphMemoryUpdateDesc') }}</p>
+
           <div class="action-group dual">
             <button 
               class="action-btn secondary"
@@ -673,6 +679,7 @@ let lastLoggedConfigStage = ''
 
 // 模拟轮数配置
 const useCustomRounds = ref(false) // 默认使用自动配置轮数
+const enableGraphMemoryUpdate = ref(true)
 const customMaxRounds = ref(40)   // 默认推荐40轮
 
 // Watch stage to update phase
@@ -751,7 +758,7 @@ const handlePrepareFailure = (message) => {
 // 处理开始模拟按钮点击
 const handleStartSimulation = () => {
   // 构建传递给父组件的参数
-  const params = {}
+  const params = { enableGraphMemoryUpdate: enableGraphMemoryUpdate.value }
   
   if (useCustomRounds.value) {
     // 用户自定义轮数，传递 max_rounds 参数
@@ -1102,6 +1109,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.graph-memory-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .env-setup-panel {
   height: 100%;
   display: flex;

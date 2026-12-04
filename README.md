@@ -12,7 +12,7 @@ For example, upload a proposed fare change and ask *How would commuters, transit
 
 1. The language model defines the types of entities and relationships to extract. Graphiti builds a knowledge graph from the uploaded text and stores it in Neo4j.
 2. Civilization uses the graph to generate agent profiles, initial posts and a schedule.
-3. [OASIS](https://github.com/camel-ai/oasis) runs simulated Twitter and Reddit environments. Actions can update the graph as the simulation unfolds.
+3. [OASIS](https://github.com/camel-ai/oasis) runs simulated Twitter and Reddit environments. The enabled-by-default setting beside the round limit saves successful actions to the project graph so the report can retrieve them. Turn it off to run without adding this run’s actions to the graph.
 4. The report agent searches the graph and can interview participants to write a report.
 5. You can ask follow-up questions about the report or speak with individual agents while their simulation environment is available.
 
@@ -25,10 +25,10 @@ Use Node.js 22.12 or later in the 22.x series, npm, Python 3.11 and uv. Run the 
 ```sh
 git clone https://github.com/marcelusfernandes/civilization.git
 cd civilization
-cp .env.example .env
+[ -e .env ] || cp .env.example .env
 ```
 
-In PowerShell, use `Copy-Item .env.example .env` for the last command. Edit the local `.env` before starting the services.
+In PowerShell, use `if (-not (Test-Path .env)) { Copy-Item .env.example .env }` for the last command. Edit the local `.env` before starting the services.
 
 | Setting | Purpose |
 | --- | --- |
@@ -37,13 +37,14 @@ In PowerShell, use `Copy-Item .env.example .env` for the last command. Edit the 
 | `LLM_MODEL_NAME` | Model identifier supported by that endpoint |
 | `LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL`, `LLM_BOOST_MODEL_NAME` | Optional second provider for the Reddit side of parallel runs. Leave all three commented out to use the main provider for both platforms. |
 
-Uploaded text and simulated activity can be sent to external services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
+Neo4j stores the graph locally. The application uses its chat model for ontology, simulation and reports. Graphiti uses separately configured generation and embedding endpoints, which may be hosted externally. Uploaded text and simulated activity can be sent to those model services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
 
-Start Neo4j and the private graph service using the [native setup instructions](docs/graph/private-runtime.md#configure-local-development).
+Start Neo4j and the private graph service using the [native setup instructions](docs/graph/private-runtime.md#native-development).
 
 ```sh
 uv sync --project backend --python 3.11 --locked
-npm run setup
+npm ci
+npm ci --prefix frontend
 npm run dev
 ```
 
@@ -51,7 +52,7 @@ Open [Civilization](http://localhost:3000) and check the [backend health endpoin
 
 ## Docker
 
-Configure the model endpoints and secret files described in the [private runtime guide](docs/graph/private-runtime.md). Run `docker compose up --build -d --wait` to start the app, Graphiti and Neo4j. The app exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services.
+Configure the model endpoints and secret files using the [Compose setup](docs/graph/private-runtime.md#docker-compose). Run `docker compose up --build -d --wait` to start the app, Graphiti and Neo4j. The app exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services while keeping the data. See [backup and recovery](docs/graph/local-neo4j.md#backup-and-restore) and [legacy project recovery](docs/graph/legacy-recovery.md).
 
 The [image workflow](.github/workflows/docker-image.yml) publishes `ghcr.io/marcelusfernandes/civilization` on a tag push or a manual publish from the default branch. Local builds work before the first image is published.
 

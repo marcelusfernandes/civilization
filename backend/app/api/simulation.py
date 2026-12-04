@@ -8,7 +8,7 @@ import traceback
 from flask import request, jsonify, send_file
 
 from . import simulation_bp
-from .graph import _graph_service_failure, _local_graph_client, _require_local_graph_owner
+from .graph import _graph_service_failure, _graph_service_message, _local_graph_client, _require_local_graph_owner
 from ..config import Config
 from ..services.graph.client import GraphServiceError
 from ..services.graph.entity_reader import GraphEntityReader
@@ -1751,7 +1751,7 @@ def start_simulation():
 
     except GraphServiceError as e:
         status = e.status if e.status in {404, 409} else 503
-        return jsonify({"success": False, "error": str(e), "recoverable": True}), status
+        return jsonify({"success": False, "error": _graph_service_message(e), "recoverable": True}), status
 
     except ValueError as e:
         return jsonify({

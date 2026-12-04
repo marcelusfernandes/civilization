@@ -9,6 +9,7 @@ from flask import Flask
 
 from app.api import graph as graph_api
 from app.models.project import ProjectManager, ProjectStatus
+from app.services.graph.client import GraphServiceError
 from app.services.graph.entity_reader import GraphEntityReader
 from app.services.graph.lifecycle import build_local_graph
 from app.services.graph.reads import ProjectGraphReads
@@ -82,6 +83,32 @@ def graph_http(monkeypatch, tmp_path):
     app = Flask(__name__)
     app.register_blueprint(graph_api.graph_bp, url_prefix="/api/graph")
     return app.test_client()
+
+
+@pytest.mark.parametrize(
+    ("locale", "message"),
+    [
+        ("en", "The private graph service or Neo4j is unavailable."),
+        ("zh", "私有图谱服务或 Neo4j 不可用。"),
+    ],
+)
+def test_graph_inspector_explains_unavailable_runtime(
+    contract, graph_http, tmp_path, monkeypatch, locale, message
+):
+    project = contract["projects"][0]
+    _write_project(tmp_path, project)
+
+    def unavailable(_graph_id):
+        raise GraphServiceError("Unavailable", code="graph_unavailable")
+
+    monkeypatch.setattr(graph_api, "_local_graph_client", unavailable)
+    response = graph_http.get(
+        f'/api/graph/data/{project["graph_id"]}', headers={"Accept-Language": locale}
+    )
+
+    assert response.status_code == 503
+    assert response.json["code"] == "graph_unavailable"
+    assert response.json["error"].startswith(message)
 
 
 def test_document_chunks_and_ingestion_identity(contract):
