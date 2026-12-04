@@ -44,6 +44,7 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
     from app import create_app
     from app.config import Config
     from app.models.project import ProjectManager
+    from app.services.report_agent import ReportManager
     from app.utils import zep
     from app.utils.llm_client import LLMClient
 
@@ -59,6 +60,7 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path):
     from app.services.simulation_runner import SimulationRunner
     LLMClient.chat_json = lambda self, *args, **kwargs: deepcopy(ONTOLOGY)
     ProjectManager.PROJECTS_DIR = str(state / "projects")
+    ReportManager.REPORTS_DIR = str(state / "reports")
     SimulationManager.SIMULATION_DATA_DIR = str(state / "simulations")
     SimulationRunner.RUN_STATE_DIR = str(state / "simulations")
     if Config.ZEP_API_KEY is not None or Config.validate():

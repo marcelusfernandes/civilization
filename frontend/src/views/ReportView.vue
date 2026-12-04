@@ -166,7 +166,7 @@ const loadReportData = async () => {
               addLog(t('log.projectLoadSuccess', { id: projRes.data.project_id }))
 
               // 获取 graph 数据
-              if (projRes.data.graph_id) {
+              if (projRes.data.graph_id && !projRes.data.legacy_recovery) {
                 await loadGraph(projRes.data.graph_id)
               }
             }
@@ -198,7 +198,7 @@ const loadGraph = async (graphId) => {
 }
 
 const refreshGraph = () => {
-  if (projectData.value?.graph_id) {
+  if (projectData.value?.graph_id && !projectData.value.legacy_recovery) {
     loadGraph(projectData.value.graph_id)
   }
 }

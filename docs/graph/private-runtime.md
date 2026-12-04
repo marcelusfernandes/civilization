@@ -51,6 +51,9 @@ The delete routes return 404 for an already removed reference. Active builds,
 readers, reports and simulations can block conflicting operations with 409.
 Run one Flask process for lifecycle coordination, which uses in-process locks.
 
+Use the [legacy project recovery page](legacy-recovery.md) to inspect saved
+reports and create a new local copy from retained source.
+
 ## Synthetic walkthrough
 
 Use an empty worktree without a real `.env` and a disposable Neo4j instance.

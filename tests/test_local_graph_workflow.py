@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from secrets import token_hex
@@ -237,4 +238,86 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert graph_data(south_graph) == south_data
     assert backend.delete(project_url).status_code == 200
     assert backend.delete(project_url).status_code == 404
+    assert not (state / "zep-attempts.txt").exists()
+
+
+def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(servers):
+    backend, _, restart, _, state = servers
+    original_id = "proj_fixture_legacy"
+    legacy_graph = "fixture-zep-id"
+    extract_path = ROOT / "tests" / "fixtures" / "graph-collaboration-north.txt"
+    original = state / "projects" / original_id
+    original.mkdir(parents=True)
+    (original / "extracted_text.txt").write_bytes(extract_path.read_bytes())
+    (original / "project.json").write_text(json.dumps({
+        "project_id": original_id, "name": "Fixture recovery",
+        "status": "graph_building", "graph_id": legacy_graph,
+        "graph_build_task_id": "stale-task", "zep_batch_id": "stale-batch",
+        "zep_batch_operation_id": "stale-digest",
+        "simulation_requirement": "Discuss the synthetic collaboration.",
+    }), encoding="utf-8")
+    simulation = state / "simulations" / "sim_fixture_saved"
+    simulation.mkdir(parents=True)
+    (simulation / "state.json").write_text(json.dumps({
+        "project_id": original_id, "graph_id": legacy_graph,
+    }), encoding="utf-8")
+    reports = state / "reports"
+    reports.mkdir()
+    (reports / "report_fixture_saved.json").write_text(json.dumps({
+        "report_id": "report_fixture_saved", "simulation_id": simulation.name,
+        "graph_id": legacy_graph, "status": "completed",
+        "simulation_requirement": "Discuss the synthetic collaboration.",
+        "markdown_content": "# Stored fixture report",
+    }), encoding="utf-8")
+    original_files = {
+        path: path.read_bytes()
+        for directory in (original, simulation, reports) for path in directory.iterdir()
+    }
+
+    recovery_url = f"/api/graph/project/{original_id}/recovery"
+    details = success(backend.get(recovery_url))
+    assert details["can_recover"] and details["has_batch"]
+    assert details["copy_project_id"] is None
+    assert details["reports"][0]["report_id"] == "report_fixture_saved"
+    assert backend.post(recovery_url, json={"confirm": False}).status_code == 400
+    assert success(backend.get(recovery_url))["copy_project_id"] is None
+
+    created = backend.post(recovery_url, json={"confirm": True})
+    assert created.status_code == 201, created.text
+    copy_id = created.json()["data"]["project_id"]
+    assert copy_id != original_id
+
+    def build():
+        return success(backend.post("/api/graph/build", json={"project_id": copy_id}))
+
+    def terminal_task(task_id):
+        def terminal():
+            task = success(backend.get(f"/api/graph/task/{task_id}"))
+            return task if task["status"] in {"failed", "completed"} else None
+
+        return wait_until(terminal)
+
+    (state / "fail-next-append").touch()
+    first = build()
+    project_url = f"/api/graph/project/{copy_id}"
+    graph_id = success(backend.get(project_url))["graph_id"]
+    assert graph_id.startswith("local_")
+    assert graph_id != legacy_graph
+    assert terminal_task(first["task_id"])["status"] == "failed"
+    assert success(backend.get(f"/api/graph/project/{original_id}"))["graph_id"] == legacy_graph
+    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == "# Stored fixture report"
+
+    restart()
+    second = build()
+    assert success(backend.get(project_url))["graph_id"] == graph_id
+    assert second["task_id"] != first["task_id"]
+    assert terminal_task(second["task_id"])["status"] == "completed"
+    graph = success(backend.get(f"/api/graph/data/{graph_id}"))
+    assert "Ada Example" in {node["name"] for node in graph["nodes"]}
+
+    discarded = backend.delete(f"{recovery_url}/{copy_id}")
+    assert discarded.status_code == 200, discarded.text
+    assert success(backend.get(recovery_url))["copy_project_id"] is None
+    assert backend.get(f"/api/graph/data/{graph_id}").status_code == 404
+    assert {path: path.read_bytes() for path in original_files} == original_files
     assert not (state / "zep-attempts.txt").exists()

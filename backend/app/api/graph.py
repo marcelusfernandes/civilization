@@ -20,6 +20,10 @@ from ..services.graph.lifecycle import (
     build_local_graph, is_local_graph, new_local_graph_id, project_graph_provider,
 )
 from ..services.graph.reads import ProjectGraphReads
+from ..services.graph.legacy_recovery import (
+    RecoveryUnavailable, create_recovery_copy, is_legacy_project, recovery_source,
+)
+from ..services.report_agent import ReportManager
 from ..services.graph_builder import BatchSubmission, GraphBuilderService
 from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
@@ -164,6 +168,21 @@ def allowed_file(filename: str) -> bool:
     return ext in Config.ALLOWED_EXTENSIONS
 
 
+def _legacy_recovery_required(project):
+    return (
+        current_app.config.get("GRAPH_PROVIDER", Config.GRAPH_PROVIDER) == "graphiti"
+        and is_legacy_project(project)
+    )
+
+
+def _legacy_recovery_conflict():
+    return jsonify({
+        "success": False,
+        "error": "This project retains a legacy Zep reference. Open its recovery options to build a local copy.",
+        "code": "legacy_recovery_required",
+    }), 409
+
+
 # ============== 项目管理接口 ==============
 
 @graph_bp.route('/project/<project_id>', methods=['GET'])
@@ -181,7 +200,7 @@ def get_project(project_id: str):
 
     return jsonify({
         "success": True,
-        "data": project.to_dict()
+        "data": {**project.to_dict(), "legacy_recovery": _legacy_recovery_required(project)}
     })
 
 
@@ -198,6 +217,97 @@ def list_projects():
         "data": [p.to_dict() for p in projects],
         "count": len(projects)
     })
+
+
+@graph_bp.get('/project/legacy')
+def list_legacy_projects():
+    return jsonify({
+        "success": True,
+        "data": [
+            {"project_id": project.project_id, "name": project.name}
+            for project in ProjectManager.list_projects(limit=None)
+            if is_legacy_project(project)
+        ],
+    })
+
+
+def _recovery_copy(project_id):
+    return next((
+        copy for copy in ProjectManager.list_projects(limit=None)
+        if copy.recovered_from_project_id == project_id and copy.graph_provider == "graphiti"
+    ), None)
+
+
+@graph_bp.route('/project/<project_id>/recovery', methods=['GET', 'POST'])
+def recover_legacy_project(project_id):
+    with _project_build_lock(project_id):
+        original = ProjectManager.get_project(project_id)
+        if not original:
+            return jsonify({"success": False, "error": "Project not found."}), 404
+        if not is_legacy_project(original):
+            return jsonify({"success": False, "error": "Project has no legacy Zep reference."}), 409
+
+        copy = _recovery_copy(project_id)
+        if request.method == "POST":
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or data.get("confirm") is not True:
+                return jsonify({"success": False, "error": "Recovery requires explicit confirmation."}), 400
+            if _project_has_active_build(original):
+                return jsonify({"success": False, "error": "A build is active on the original project."}), 409
+            if copy:
+                return jsonify({"success": True, "data": {"project_id": copy.project_id}})
+            try:
+                copy = create_recovery_copy(original)
+            except RecoveryUnavailable as error:
+                return jsonify({"success": False, "error": str(error)}), 409
+            except Exception as error:
+                logger.error("Could not stage recovery for %s (%s)", project_id, type(error).__name__)
+                return jsonify({"success": False, "error": "Could not create the local recovery copy."}), 500
+            return jsonify({"success": True, "data": {"project_id": copy.project_id}}), 201
+
+        simulations = SimulationManager().list_simulations(project_id)
+        simulation_ids = {simulation.simulation_id for simulation in simulations}
+        reports = (
+            ReportManager.list_reports(limit=None, skip_unreadable=True)
+            if simulation_ids and os.path.isdir(ReportManager.REPORTS_DIR) else []
+        )
+        source = recovery_source(original)
+        return jsonify({
+            "success": True,
+            "data": {
+                "source": source,
+                "can_recover": bool(source and (original.ontology or (original.simulation_requirement or "").strip())),
+                "has_ontology": bool(original.ontology),
+                "has_batch": bool(original.zep_batch_id or original.zep_batch_operation_id),
+                "simulation_count": len(simulations),
+                "reports": [
+                    {
+                        "report_id": report.report_id,
+                        "created_at": report.created_at,
+                        "title": report.outline.title if report.outline else None,
+                    }
+                    for report in reports
+                    if report.simulation_id in simulation_ids and report.markdown_content
+                ],
+                "copy_project_id": copy.project_id if copy else None,
+            },
+        })
+
+
+@graph_bp.delete('/project/<project_id>/recovery/<copy_project_id>')
+def rollback_legacy_recovery(project_id, copy_project_id):
+    if project_id == copy_project_id:
+        return jsonify({"success": False, "error": "Recovery copy not found."}), 404
+    first, second = sorted((project_id, copy_project_id))
+    with _project_build_lock(first), _project_build_lock(second):
+        copy = ProjectManager.get_project(copy_project_id)
+        if (
+            not copy or copy.recovered_from_project_id != project_id
+            or copy.graph_provider != "graphiti"
+            or (copy.graph_id and not is_local_graph(copy.graph_id))
+        ):
+            return jsonify({"success": False, "error": "Recovery copy not found."}), 404
+        return _delete_project_impl(copy_project_id)
 
 
 @graph_bp.route('/project/<project_id>', methods=['DELETE'])
@@ -541,6 +651,9 @@ def _build_graph_impl():
                 "success": False,
                 "error": t('api.projectNotFound', id=project_id)
             }), 404
+
+        if _legacy_recovery_required(project):
+            return _legacy_recovery_conflict()
 
         provider = project_graph_provider(project, current_app.config.get("GRAPH_PROVIDER", Config.GRAPH_PROVIDER))
         local = provider == "graphiti"
