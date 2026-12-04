@@ -27,7 +27,7 @@ Two layers:
 Keep the bullet list below current when adding records.
 
 ### ADRs
-(none yet — bootstrap seeds the folders + templates)
+- [ADR 0001 — Isolate Graphiti dependencies from the simulation runtime](adr/0001-graphiti-runtime.md) — proposed
 
 ### Notes
 (none yet)

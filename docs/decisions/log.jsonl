@@ -1,0 +1,2 @@
+{"ts":"2026-12-04T14:40:05Z","kind":"merge","from":"state:review","to":"state:done","issue":2,"pr":3,"adr":null,"option":null,"summary":"Ativa as nove camadas do Relentless e o merge automático","decider":"Marcelus Fernandes","commit":"053db3071dbaf3a8bb99cfe2506e77cb27e8c3c0"}
+{"ts":"2026-12-04T15:01:02Z","kind":"merge","from":"state:review","to":"state:done","issue":8,"pr":22,"adr":null,"option":null,"summary":"test: capture graph and project contracts","decider":"Marcelus Fernandes","commit":"4dae6e5afccbb0761231ece68482579b04922575"}
