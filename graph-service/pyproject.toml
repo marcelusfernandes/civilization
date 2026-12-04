@@ -1,0 +1,22 @@
+[project]
+name = "civilization-graph-service"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "graphiti-core==0.32.1",
+    "neo4j==5.28.4",
+    "openai==1.109.1",
+    "pydantic==2.12.5",
+    "starlette>=0.47,<1",
+    "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = ["httpx>=0.28,<1", "pytest>=8,<10", "pytest-asyncio>=1,<2"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+markers = ["neo4j: requires a disposable Neo4j database"]
+
+[tool.uv]
+package = false

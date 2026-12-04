@@ -31,6 +31,12 @@ class Config:
     
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
+
+    # Optional private Graphiti runtime. Validated only by its callers.
+    GRAPH_SERVICE_URL = os.environ.get('GRAPH_SERVICE_URL')
+    GRAPH_SERVICE_TOKEN = os.environ.get('GRAPH_SERVICE_TOKEN')
+    GRAPH_SERVICE_TOKEN_FILE = os.environ.get('GRAPH_SERVICE_TOKEN_FILE')
+    GRAPH_SERVICE_TIMEOUT = os.environ.get('GRAPH_SERVICE_TIMEOUT', '65')
     
     # 文件上传配置
     MAX_CONTENT_LENGTH = 50 * 1024 * 1024  # 50MB
