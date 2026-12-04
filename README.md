@@ -16,6 +16,8 @@ For example, upload a proposed fare change and ask *How would commuters, transit
 4. The report agent searches the graph and can interview participants to write a report.
 5. You can ask follow-up questions about the report or speak with individual agents while their simulation environment is available.
 
+The [synthetic consumer panel proposal](docs/synthetic-consumers.md) describes a research workflow for comparing private purchase choices with responses after social exposure.
+
 ## Local setup
 
 Use Node.js 22.12 or later in the 22.x series, npm, Python 3.11 and uv. Run the following commands from the repository root.
