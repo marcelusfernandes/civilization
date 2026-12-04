@@ -211,62 +211,126 @@ environment can close through its simulation-specific IPC when it is ready.
 
 ## Synthetic walkthrough
 
-Use an empty worktree without a real `.env` and a disposable Neo4j instance.
-Generate both the disposable Neo4j password and graph service bearer token as shown above. Set `NEO4J_BOLT_PORT=17687`
-and `NEO4J_HTTP_PORT=17474` in the shell and run
-`docker compose -p civilization-graph-fixture up -d --wait neo4j`. Use
-the same Compose project and ports each time. For a parallel run, choose a
-different Compose project, unused ports and a different fixture state directory.
-
-Install the locked dependencies for the app and graph service as described
-above. From the repository root, run each command in a separate terminal.
-The servers bind to loopback. The fixture uses deterministic model responses, synthetic simulation actions,
-and actual Graphiti reads and writes against Neo4j. It calls no external model APIs.
+Use a disposable checkout with no `.env`, `backend/.env` or
+`.graph-service.env`. The check starts Flask, the isolated Graphiti runtime and
+Vite on independently assigned loopback ports. The application data and
+captures go under a temporary directory. Install the locked dependencies first.
 
 ```sh
-uv run --project graph-service --locked python scripts/graph-local-fixture.py service --state .graph-fixture --port 18000 --bolt-uri bolt://127.0.0.1:17687
-uv run --project backend --locked python scripts/graph-local-fixture.py backend --state .graph-fixture --port 15001 --service-port 18000 --synthetic-simulation
-VITE_API_BASE_URL=http://127.0.0.1:15001 npm run dev --prefix frontend -- --host 127.0.0.1 --port 13000 --strictPort --no-open
+npm ci
+npm ci --prefix frontend
+uv sync --project backend --python 3.11 --locked
+uv sync --project graph-service --python 3.11 --locked
 ```
 
-In PowerShell, set `$env:VITE_API_BASE_URL = 'http://127.0.0.1:15001'`
-before the npm command. Set the two Neo4j port variables with
-`$env:NEO4J_BOLT_PORT = '17687'` and `$env:NEO4J_HTTP_PORT = '17474'`
-before the Compose command.
-
-1. Open Civilization at [port 13000](http://127.0.0.1:13000/). Upload
-   [the North document](../../tests/fixtures/graph-collaboration-north.txt).
-   Enter a scenario such as “Discuss the synthetic collaboration” and start
-   the project. Watch progress until the inspector draws **Ada Example** and
-   **Synthetic Observatory** connected by **COLLABORATES_WITH**.
-2. Save the browser's project URL and create a second project with
-   [the South document](../../tests/fixtures/graph-collaboration-south.txt).
-   Both projects have the same entity names, with distinct graph and node IDs.
-3. Stop and restart both Python processes using the same ports, state directory
-   and Neo4j volume. Reopen both project URLs and verify the graph still renders.
-4. In the fixture state directory, create an empty file named
-   `fail-next-append` before starting a fresh project to exercise **Retry graph build**.
-   The fixture consumes the file on one request.
-5. Open environment setup for each project. Run a simulation with **Save simulation activity to the project graph** checked on one project and unchecked on the other. Optionally set a custom round limit. The run log reports whether graph writes are enabled. Generate a report for both runs after they finish. The unchecked run still generates a report from its project graph without appending activity from that run.
-6. Use the graph delete or project reset endpoint against one project and
-   reopen the other. Its graph remains available.
-
-For the automated upload, interrupted-build recovery, restart, reset and
-isolation check, set these environment variables to your disposable database
-and the Python interpreter inside the locked graph-service environment.
+Create a fresh Neo4j 5.26.34 container with a temporary fixture password and
+a randomly assigned loopback port. Run the following in Bash and keep the
+terminal open until the tests finish.
 
 ```sh
-export GRAPH_WORKFLOW_NEO4J_URI=bolt://127.0.0.1:17687
-export GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE="$PWD/.neo4j-password"
+proof=$(mktemp -d)
+printf '%s' synthetic-workflow-password > "$proof/neo4j-password"
+neo4j=$(docker run --detach --rm -p 127.0.0.1::7687 \
+  -e NEO4J_AUTH=neo4j/synthetic-workflow-password neo4j:5.26.34)
+trap 'docker stop "$neo4j" >/dev/null' EXIT
+export GRAPH_WORKFLOW_NEO4J_URI="bolt://$(docker port "$neo4j" 7687/tcp)"
+export GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE="$proof/neo4j-password"
 export GRAPH_WORKFLOW_SERVICE_PYTHON="$PWD/graph-service/.venv/bin/python"
-uv run --project backend --locked python -m pytest tests/test_local_graph_workflow.py -q
+npm install --prefix "$proof" --no-save --no-audit --no-fund playwright@1.58.2
+export NODE_PATH="$proof/node_modules"
+"$proof/node_modules/.bin/playwright" install chromium
+export CIV_UI_SCREENSHOTS="$proof/screenshots"
+export GRAPH_WORKFLOW_REQUIRED=1
+# Wait until this Neo4j readiness probe returns 1 before running pytest.
+docker exec "$neo4j" cypher-shell -u neo4j -p synthetic-workflow-password 'RETURN 1'
+uv run --project backend --locked python -m pytest tests/test_local_graph_workflow.py -q -s
 ```
 
-In PowerShell use `$env:` assignments and
-`graph-service/.venv/Scripts/python.exe` for the interpreter. This test
-launches the fixture processes on independent ports and checks the real
-episode count before comparing UUIDs. The normal test suite skips it when
-`GRAPH_WORKFLOW_NEO4J_URI` is unset.
+For a local Chrome or Chromium install, set `CIV_UI_CHROME` to the executable
+path and omit the browser download. PowerShell uses the same commands with
+these assignments and executable paths.
+
+```powershell
+$proof = Join-Path $env:TEMP ("civilization-graph-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $proof | Out-Null
+$env:GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE = Join-Path $proof 'neo4j-password'
+Set-Content -LiteralPath $env:GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE -Value 'synthetic-workflow-password' -NoNewline
+$neo4j = docker run --detach --rm -p 127.0.0.1::7687 -e NEO4J_AUTH=neo4j/synthetic-workflow-password neo4j:5.26.34
+$env:GRAPH_WORKFLOW_NEO4J_URI = "bolt://$(docker port $neo4j 7687/tcp)"
+$env:GRAPH_WORKFLOW_SERVICE_PYTHON = (Resolve-Path 'graph-service/.venv/Scripts/python.exe').Path
+npm install --prefix $proof --no-save --no-audit --no-fund playwright@1.58.2
+$env:NODE_PATH = Join-Path $proof 'node_modules'
+& (Join-Path $env:NODE_PATH '.bin/playwright.cmd') install chromium
+$env:CIV_UI_SCREENSHOTS = Join-Path $proof 'screenshots'
+$env:GRAPH_WORKFLOW_REQUIRED = '1'
+# Wait until this Neo4j readiness probe returns 1 before running pytest.
+docker exec $neo4j cypher-shell -u neo4j -p synthetic-workflow-password 'RETURN 1'
+uv run --project backend --locked python -m pytest tests/test_local_graph_workflow.py -q -s
+docker stop $neo4j
+```
+
+The browser uploads the North and South fixture documents, builds each graph
+and renders two entities and their relationship. It retries a failed ingestion,
+reloads while a write is paused, opens an agent profile, picks a round limit and
+runs both simulated platforms. The English run has memory disabled and adds
+zero activity episodes. The Chinese run has memory enabled and adds two. While
+a final write is paused, the report button stays disabled. Both runs complete a
+report, compare Quick Search, Panorama Search and Insight Forge against the
+original tool output, and ask “Which partnership took shape?” through the
+report-agent chat. The answer contains the project's graph fact. The screenshots
+include each evidence panel and the completed follow-up.
+
+The API scenarios also cover two-project isolation, process restart from a
+durable checkpoint, safe reset and deletion, legacy-copy rollback, an
+unavailable search, a lost write response and a failed final activity write.
+The scripted action emitter makes those failures reproducible. A separate
+one-round test runs the installed OASIS package through the production
+parallel entry point. Twitter and Reddit each execute a seeded post through
+the real platform. The test matches the SQLite trace to the UTC action log
+and its final Graphiti episode, then closes the environments through IPC.
+The OASIS recommender tokenizer and embeddings are deterministic substitutes.
+The seed post is a configured action and the round makes no autonomous model
+calls. Ontology, profile, extraction and report responses are also fixtures.
+The temporary Flask and Graphiti processes reject external socket operations
+and fail the test if a connection or DNS lookup is attempted. Both
+environments reject a Zep SDK and drop inherited Zep credentials.
+
+GitHub Actions runs all five scenarios with `GRAPH_WORKFLOW_REQUIRED=1` and
+fails if any scenario skips. The `civilization-graph-workflow` artifact holds
+the JUnit results and screenshots. To run only the API scenarios locally, set
+the three Neo4j and interpreter settings above and omit
+`GRAPH_WORKFLOW_REQUIRED` and `GRAPH_WORKFLOW_BROWSER`. The regular backend
+suite leaves this workflow opt-in.
+
+## Optional walkthrough with live models
+
+Use a separate disposable checkout and a fresh Neo4j database. Follow
+[Configure the application and private service](#configure-the-application-and-private-service)
+with separately authorized chat and embedding credentials for the run.
+Use the regular Flask and Graphiti entry points in
+[Native development](#native-development). Choose independent loopback ports
+for Neo4j, Graphiti, Flask and Vite. Set `FLASK_HOST=127.0.0.1` and
+`FLASK_PORT` when starting Flask, then point `VITE_API_BASE_URL` to that
+address before starting Vite.
+
+1. Upload [the North document](../../tests/fixtures/graph-collaboration-north.txt)
+   and enter “Which partnership took shape?” Check that the graph inspector
+   draws entities and relationships from that document.
+2. Prepare the simulation, inspect an agent profile and run Twitter and Reddit
+   with memory enabled. Use enough rounds for participants to post. Confirm
+   the run reaches completion with graph writes settled before opening the
+   report.
+3. Open the report evidence and compare the structured panels with their raw
+   results. Enter deep interaction and ask the report agent which partnership
+   took shape. Compare the answer with facts found in the project.
+4. Upload [the South document](../../tests/fixtures/graph-collaboration-south.txt)
+   as a second project and repeat with memory disabled. Confirm the second
+   report can still read source evidence and that the second run adds no
+   activity. Close both environments and stop the disposable services.
+
+Live model output and extracted facts vary with the configured providers.
+This walkthrough exercises provider compatibility and autonomous model calls
+separately from the deterministic CI scenarios.
 
 ## Extend the internal interface
 

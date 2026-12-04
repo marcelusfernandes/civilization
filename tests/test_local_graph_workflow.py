@@ -1,13 +1,15 @@
 """Exercise Civilization and the real private Graphiti API across process restarts."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 from secrets import token_hex
 import socket
+import sqlite3
 import subprocess
 import sys
 from time import monotonic, sleep
@@ -20,7 +22,10 @@ from app.services.text_processor import TextProcessor
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "scripts" / "graph-local-fixture.py"
-REPORT_QUESTION = "Which partnership took shape?"
+FIXTURE_CONSTANTS = run_path(str(FIXTURE))
+REPORT_QUESTION = FIXTURE_CONSTANTS["REPORT_QUESTION"]
+OASIS_POST = FIXTURE_CONSTANTS["OASIS_POST"]
+NETWORK_ATTEMPTS = FIXTURE_CONSTANTS["NETWORK_ATTEMPTS"]
 
 
 def loopback_port():
@@ -40,12 +45,23 @@ def wait_until(condition, timeout=90):
 
 
 @pytest.fixture
-def servers(tmp_path):
-    uri = os.environ.get("GRAPH_WORKFLOW_NEO4J_URI")
-    if not uri:
+def servers(tmp_path, request):
+    required = os.environ.get("GRAPH_WORKFLOW_REQUIRED") == "1"
+    if not os.environ.get("GRAPH_WORKFLOW_NEO4J_URI") and not required:
         pytest.skip("Supply GRAPH_WORKFLOW_NEO4J_URI for a disposable Neo4j instance")
-    service_python = os.environ["GRAPH_WORKFLOW_SERVICE_PYTHON"]
-    password_file = Path(os.environ["GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE"]).resolve()
+    variables = (
+        "GRAPH_WORKFLOW_NEO4J_URI", "GRAPH_WORKFLOW_SERVICE_PYTHON",
+        "GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE",
+    )
+    missing = [name for name in variables if not os.environ.get(name)]
+    if missing:
+        pytest.fail("Missing disposable workflow configuration: " + ", ".join(missing))
+    uri, service_python, password_name = (os.environ[name] for name in variables)
+    service_python = Path(service_python).absolute()
+    assert service_python.is_file()
+    assert service_python.parent != Path(sys.executable).parent, "Use a separate Graphiti environment"
+    password_file = Path(password_name).resolve(strict=True)
+    oasis = getattr(request, "param", None) == "oasis"
     token_file = tmp_path / "fixture-token"
     token_file.write_text(token_hex(32), encoding="ascii")
     service_port, backend_port = loopback_port(), loopback_port()
@@ -55,14 +71,10 @@ def servers(tmp_path):
     backend_url = f"http://127.0.0.1:{backend_port}"
     processes = []
 
-    def start(python, component, port, endpoint, extra):
+    def start(command, component, endpoint, *, env=None, cwd=ROOT):
         log_path = tmp_path / f"{component}.log"
         with log_path.open("ab") as log:
-            process = subprocess.Popen(
-                [python, str(FIXTURE), component, "--state", str(tmp_path), "--port", str(port),
-                 "--token-file", str(token_file), *extra],
-                stdout=log, stderr=subprocess.STDOUT, cwd=ROOT,
-            )
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, cwd=cwd, env=env)
         processes.append(process)
 
         def ready():
@@ -86,20 +98,35 @@ def servers(tmp_path):
 
     def restart():
         stop()
-        start(service_python, "service", service_port, service_url + "/ready", [
+        args = ["--state", str(tmp_path), "--token-file", str(token_file)]
+        start([
+            service_python, FIXTURE, "service", *args, "--port", str(service_port),
             "--bolt-uri", uri, "--password-file", str(password_file),
-        ])
-        start(sys.executable, "backend", backend_port, backend_url + "/health", [
-            "--service-port", str(service_port), "--synthetic-simulation",
-        ])
+        ], "service", service_url + "/ready")
+        start([
+            sys.executable, FIXTURE, "backend", *args, "--port", str(backend_port),
+            "--service-port", str(service_port), *([] if oasis else ["--synthetic-simulation"]),
+        ], "backend", backend_url + "/health")
+
+    def frontend():
+        port = loopback_port()
+        url = f"http://127.0.0.1:{port}"
+        start([
+            "node", ROOT / "frontend/node_modules/vite/bin/vite.js", "--host", "127.0.0.1",
+            "--port", str(port), "--strictPort", "--no-open",
+        ], "frontend", url, cwd=ROOT / "frontend", env={**os.environ, "VITE_API_BASE_URL": backend_url})
+        return url
 
     try:
         restart()
         with httpx.Client(base_url=backend_url, trust_env=False, timeout=15) as backend:
             with httpx.Client(base_url=service_url, trust_env=False, timeout=15) as service:
-                yield backend, service, restart, stop, tmp_path
+                yield backend, service, restart, stop, tmp_path, frontend
     finally:
         stop()
+        attempts = tmp_path / NETWORK_ATTEMPTS
+        if attempts.exists():
+            pytest.fail(attempts.read_text(encoding="utf-8"))
 
 
 def success(response):
@@ -109,7 +136,7 @@ def success(response):
 
 
 def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(servers):
-    backend, _, restart, _, state = servers
+    backend, _, restart, _, state, _ = servers
     original_id = "proj_fixture_legacy"
     legacy_graph = "fixture-zep-id"
     extract_path = ROOT / "tests" / "fixtures" / "graph-collaboration-north.txt"
@@ -190,7 +217,7 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
 
 
 def test_two_project_upload_restart_resume_and_delete(servers):
-    backend, service, restart, stop, state = servers
+    backend, service, restart, stop, state, _ = servers
 
     def upload(region):
         filename = f"graph-collaboration-{region}.txt"
@@ -451,7 +478,7 @@ def test_two_project_upload_restart_resume_and_delete(servers):
 
 
 def test_local_run_waits_for_activity_on_both_platforms(servers):
-    backend, service, restart, _, state = servers
+    backend, service, restart, _, state, _ = servers
 
     def build(region):
         filename = f"graph-collaboration-{region}.txt"
@@ -642,4 +669,117 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert episodes(south_graph) == []
     assert sorted(activity(north_graph), key=lambda row: row["uuid"]) == sorted(
         north_activity, key=lambda row: row["uuid"],
+    )
+
+
+@pytest.mark.parametrize("servers", ["oasis"], indirect=True)
+def test_installed_oasis_posts_and_drains_before_ipc_shutdown(servers):
+    backend, service, _, _, state, _ = servers
+    filename = "graph-collaboration-north.txt"
+    document = (ROOT / "tests" / "fixtures" / filename).read_bytes()
+    project = success(backend.post("/api/graph/ontology/generate", data={
+        "simulation_requirement": REPORT_QUESTION,
+    }, files={"files": (filename, document, "text/plain")}))
+    build = success(backend.post("/api/graph/build", json={"project_id": project["project_id"]}))
+
+    def completed_task(task_id):
+        def terminal():
+            task = success(backend.get(f"/api/graph/task/{task_id}"))
+            assert task["status"] != "failed", task
+            return task["result"] if task["status"] == "completed" else None
+
+        return wait_until(terminal)
+
+    graph_id = completed_task(build["task_id"])["graph_id"]
+    simulation = success(backend.post("/api/simulation/create", json={"project_id": project["project_id"]}))
+    sim_id = simulation["simulation_id"]
+    prepare = success(backend.post("/api/simulation/prepare", json={
+        "simulation_id": sim_id, "entity_types": ["Person"], "parallel_profile_count": 1,
+    }))
+    assert completed_task(prepare["task_id"])["status"] == "ready"
+
+    directory = state / "simulations" / sim_id
+    env_status = directory / "env_status.json"
+
+    def status():
+        return success(backend.get(f"/api/simulation/{sim_id}/run-status"))
+
+    def environment(expected):
+        try:
+            return json.loads(env_status.read_text(encoding="utf-8"))["status"] == expected
+        except (FileNotFoundError, json.JSONDecodeError):
+            return False
+
+    started = success(backend.post("/api/simulation/start", json={
+        "simulation_id": sim_id, "platform": "parallel", "max_rounds": 1,
+        "enable_graph_memory_update": True,
+    }))
+    assert started["graph_memory_update_enabled"] is True
+
+    def completed_run():
+        run = status()
+        assert run["runner_status"] != "failed", (run, (directory / "simulation.log").read_text(encoding="utf-8"))
+        return run if run["runner_status"] == "completed" else None
+
+    try:
+        run = wait_until(completed_run)
+        assert run["graph_memory_incomplete"] is False
+        episodes = service.get(f"/fixture/episodes/{graph_id}")
+        episodes.raise_for_status()
+        activity = [row for row in episodes.json() if row["activity"]]
+        assert len(activity) == 2
+        assert len({row["uuid"] for row in activity}) == 2
+
+        for platform in ("twitter", "reddit"):
+            # Start from OASIS' SQLite trace and end at the durable Graphiti episode.
+            db_path = directory / f"{platform}_simulation.db"
+            assert db_path.is_file()
+            with sqlite3.connect(db_path) as connection:
+                [trace] = connection.execute("SELECT info FROM trace WHERE action = 'create_post'").fetchall()
+                post = json.loads(trace[0])
+                assert post["content"] == OASIS_POST
+                assert connection.execute("SELECT content FROM post WHERE post_id = ?", (post["post_id"],)).fetchone() == (OASIS_POST,)
+            rows = [
+                json.loads(line) for line in
+                (directory / platform / "actions.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            [action] = [row for row in rows if row.get("action_type") == "CREATE_POST"]
+            assert action["agent_name"] == "Ada Example"
+            assert action["action_args"]["content"] == OASIS_POST
+            assert action["action_args"]["post_id"] == post["post_id"]
+            assert sum(row.get("event_type") == "simulation_end" for row in rows) == 1
+            logged_time = datetime.fromisoformat(action["timestamp"])
+            assert logged_time.utcoffset() == timedelta(0)
+            [episode] = [row for row in activity if row["description"].endswith(f"on {platform}")]
+            assert sim_id in episode["description"]
+            assert OASIS_POST in episode["content"]
+            assert datetime.fromisoformat(episode["event_time"]) == logged_time
+
+        wait_until(lambda: environment("alive"))
+        closed = success(backend.post("/api/simulation/close-env", json={"simulation_id": sim_id, "timeout": 10}))
+        assert closed["success"] and closed["result"]["message"] and closed["timestamp"]
+        wait_until(lambda: environment("stopped"))
+        assert status()["runner_status"] == "completed"
+    finally:
+        if not environment("stopped"):
+            backend.post("/api/simulation/stop", json={"simulation_id": sim_id})
+
+
+@pytest.mark.skipif(
+    not any(os.environ.get(name) == "1" for name in ("GRAPH_WORKFLOW_BROWSER", "GRAPH_WORKFLOW_REQUIRED")),
+    reason="Set GRAPH_WORKFLOW_BROWSER=1 to include the Chromium walkthrough",
+)
+def test_browser_walkthrough(servers):
+    backend, service, _, _, state, start_frontend = servers
+    subprocess.run(
+        ["node", ROOT / "scripts/graph-browser-walkthrough.cjs"],
+        env={
+            **os.environ,
+            "CIV_UI_URL": start_frontend(),
+            "CIV_UI_API_URL": str(backend.base_url),
+            "CIV_UI_GRAPH_URL": str(service.base_url),
+            "CIV_UI_STATE": str(state),
+            "CIV_UI_REPORT_QUESTION": REPORT_QUESTION,
+        },
+        cwd=ROOT, timeout=240, check=True,
     )

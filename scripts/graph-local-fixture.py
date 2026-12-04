@@ -15,6 +15,9 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_QUESTION = "Which partnership took shape?"
+OASIS_POST = "Ada Example announces a synthetic partnership with the Synthetic Observatory."
+NETWORK_ATTEMPTS = "fixture-external-network.jsonl"
+LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 ONTOLOGY = {
     "entity_types": [
         {"name": "Person", "description": "Individual", "attributes": [
@@ -34,8 +37,56 @@ ONTOLOGY = {
 }
 
 
-def run_synthetic_simulation():
+def restrict_network(state: Path):
+    """Persist any attempt before blocking it, even if downstream code catches the error."""
+    def audit(event, args):
+        if event in {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"}:
+            host = args[0]
+        elif event in {"socket.connect", "socket.sendto"} and isinstance(args[1], tuple):
+            host = args[1][0]
+        else:
+            return
+        if isinstance(host, bytes):
+            host = host.decode("ascii")
+        if host is not None and host not in LOOPBACK_HOSTS:
+            with (state / NETWORK_ATTEMPTS).open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"event": event, "host": host}) + "\n")
+            raise RuntimeError(f"The synthetic fixture blocked external access: {host}")
+
+    sys.addaudithook(audit)
+
+
+def run_offline_oasis(state: Path):
+    """Run the installed OASIS environments with a local recommender fixture."""
+    restrict_network(state)
+    sys.path.insert(0, str(ROOT / "backend" / "scripts"))
+    import run_parallel_simulation
+    import torch
+    from camel.utils import token_counting
+    from oasis.social_platform import recsys
+
+    def tokenizer(texts, **_options):
+        return {"input_ids": torch.tensor([[len(text)] for text in texts])}
+
+    def embed(input_ids):
+        vectors = torch.cat((input_ids.float(), torch.ones_like(input_ids).float()), dim=1)
+        return SimpleNamespace(pooler_output=vectors)
+
+    def recsys_model(model_type):
+        assert model_type == "twhin-bert", model_type
+        return tokenizer, embed
+
+    recsys.get_recsys_model = recsys_model
+    token_counting.get_model_encoding = lambda *_: SimpleNamespace(
+        encode=lambda text, **_options: list(text.encode("utf-8")),
+    )
+    run_parallel_simulation.setup_signal_handlers()
+    asyncio.run(run_parallel_simulation.main())
+
+
+def run_synthetic_simulation(state: Path):
     """Emit deterministic OASIS-format actions and wait for a close command."""
+    restrict_network(state)
     sys.path.insert(0, str(ROOT / "backend" / "scripts"))
     from action_logger import PlatformActionLogger
 
@@ -104,10 +155,6 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
         LLM_BASE_URL="http://127.0.0.1:1",
         FLASK_DEBUG="false",
     )
-    os.environ.pop("ZEP_API_KEY", None)
-    if find_spec("zep_cloud") is not None:
-        raise RuntimeError("The backend fixture requires an installation without the retired cloud SDK.")
-
     from app import create_app
     from app.config import Config
     from app.models.project import ProjectManager
@@ -159,7 +206,8 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
         if '"total_simulation_hours"' in prompt:
             return {"total_simulation_hours": 36, "minutes_per_round": 60, "reasoning": "Synthetic schedule"}
         if '"initial_posts"' in prompt:
-            return {"hot_topics": ["research"], "initial_posts": [], "reasoning": "Synthetic events"}
+            posts = [] if synthetic_simulation else [{"content": OASIS_POST, "poster_type": "Person"}]
+            return {"hot_topics": ["research"], "initial_posts": posts, "reasoning": "Synthetic events"}
         return {"agent_configs": []}
 
     oasis_profile_generator.create_chat_completion = profile_fixture
@@ -172,15 +220,16 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
     SimulationManager.SIMULATION_DATA_DIR = str(state / "simulations")
     SimulationRunner.RUN_STATE_DIR = str(state / "simulations")
     Config.OASIS_SIMULATION_DATA_DIR = SimulationRunner.RUN_STATE_DIR
-    if synthetic_simulation:
-        scripts = state / "fixture-scripts"
-        scripts.mkdir(exist_ok=True)
-        (scripts / "run_parallel_simulation.py").write_text(
-            "from runpy import run_path\n"
-            f"run_path({str(Path(__file__).resolve())!r})['run_synthetic_simulation']()\n",
-            encoding="utf-8",
-        )
-        SimulationRunner.SCRIPTS_DIR = str(scripts)
+    scripts = state / "fixture-scripts"
+    scripts.mkdir(exist_ok=True)
+    runner = "run_synthetic_simulation" if synthetic_simulation else "run_offline_oasis"
+    (scripts / "run_parallel_simulation.py").write_text(
+        "from pathlib import Path\n"
+        "from runpy import run_path\n"
+        f"run_path({str(Path(__file__).resolve())!r})[{runner!r}](Path({str(state)!r}))\n",
+        encoding="utf-8",
+    )
+    SimulationRunner.SCRIPTS_DIR = str(scripts)
     if errors := Config.validate():
         raise RuntimeError(f"Invalid fixture configuration: {errors}")
     create_app().run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)
@@ -322,8 +371,19 @@ def main():
         parser.error("Use a disposable worktree without application or graph runtime env files.")
     state = args.state.resolve()
     state.mkdir(parents=True, exist_ok=True)
-    # The application config otherwise searches parent directories for .env.
-    os.environ["PYTHON_DOTENV_DISABLED"] = "true"
+    # Isolate the fixture and its subprocesses from the operator's model and proxy configuration.
+    for name in tuple(os.environ):
+        if name.startswith(("ZEP_", "LLM_", "OPENAI_", "ANTHROPIC_", "AZURE_OPENAI_", "HF_", "HUGGING_FACE_")) or name.upper().endswith("_PROXY"):
+            del os.environ[name]
+    os.environ.update(
+        PYTHON_DOTENV_DISABLED="true",
+        HF_HUB_OFFLINE="1",
+        TRANSFORMERS_OFFLINE="1",
+        HF_HUB_DISABLE_TELEMETRY="1",
+    )
+    if any(find_spec(sdk) is not None for sdk in ("zep_cloud", "zep_python")):
+        parser.error("The fixture requires an environment without a Zep SDK.")
+    restrict_network(state)
     token_file = args.token_file.resolve()
     if args.component == "backend":
         serve_backend(args.port, args.service_port, state, token_file, args.synthetic_simulation)

@@ -22,7 +22,7 @@ function citation(fact, status, dates = {}) {
 }
 
 test('Quick Search shows citation rows even when the reported total is different', () => {
-  const multiline = current + '\nThe collaboration began in 2020.'
+  const multiline = current + '\n### Research notes\nThe collaboration began in 2020.'
   const source = [
     '搜索查询: partnership',
     '找到 3 条相关信息',
@@ -81,6 +81,27 @@ test('Panorama separates business invalidation and record expiration', () => {
   assert.deepEqual(Object.values(result.facts).map(list => list[0].text), [current, invalidated, expired])
   assert.equal(result.facts.invalidated[0].invalidAt, invalidAt)
   assert.equal(result.facts.expired[0].expiredAt, expiredAt)
+})
+
+test('Markdown subheadings inside cited facts survive Panorama and Insight Forge replay', () => {
+  const multiline = current + '\n### Research notes\nThe collaboration began in 2020.'
+  const source = [
+    '### Current graph facts',
+    citation(multiline, 'current'),
+    '### Invalidated graph facts',
+    citation(invalidated, 'invalidated')
+  ].join('\n')
+  assert.equal(parsePanorama(source).facts.active[0].text, multiline)
+  assert.equal(parsePanorama(source).facts.invalidated[0].text, invalidated)
+
+  const insight = [
+    '### Current graph facts',
+    citation(multiline, 'current'),
+    '### 【核心实体】',
+    '- **Ada** (Person)'
+  ].join('\n')
+  assert.equal(parseInsightForge(insight).facts[0].text, multiline)
+  assert.equal(parseInsightForge(insight).entities[0].name, 'Ada')
 })
 
 test('Insight Forge retains Graphiti facts, sub-questions, entities and relations', () => {

@@ -10,7 +10,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,8 +32,65 @@ jobs:
         run: npm ci && npm ci --prefix frontend && uv sync --project backend --python 3.11 --locked
       - name: Run tests
         run: uv run --project backend --locked python -m pytest backend/tests tests -q
+      - name: Run frontend tests
+        run: npm test --prefix frontend
       - name: Build frontend
         run: npm run build
+      - name: Install the isolated Graphiti and browser dependencies
+        run: |
+          uv sync --project graph-service --python 3.11 --locked
+          mkdir -p "$RUNNER_TEMP/civilization-playwright"
+          npm install --prefix "$RUNNER_TEMP/civilization-playwright" --no-save --no-audit --no-fund playwright@1.58.2
+          if chrome=$(command -v google-chrome); then
+            echo "CIV_UI_CHROME=$chrome" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/civilization-playwright/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+      - name: Exercise the local document-to-report workflow
+        env:
+          GRAPH_WORKFLOW_REQUIRED: '1'
+          GRAPH_WORKFLOW_SERVICE_PYTHON: ${{ github.workspace }}/graph-service/.venv/bin/python
+          GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE: ${{ runner.temp }}/civilization-neo4j-password
+          NODE_PATH: ${{ runner.temp }}/civilization-playwright/node_modules
+          CIV_UI_SCREENSHOTS: ${{ runner.temp }}/civilization-graph-evidence/screenshots
+        run: |
+          evidence="$RUNNER_TEMP/civilization-graph-evidence"
+          mkdir -p "$evidence"
+          printf '%s' synthetic-workflow-password > "$GRAPH_WORKFLOW_NEO4J_PASSWORD_FILE"
+          neo4j=$(docker run -d --rm -p 127.0.0.1::7687 \
+            -e NEO4J_AUTH=neo4j/synthetic-workflow-password \
+            --health-cmd "cypher-shell -u neo4j -p synthetic-workflow-password 'RETURN 1'" \
+            --health-interval 2s --health-timeout 5s --health-retries 45 \
+            neo4j:5.26.34)
+          trap 'docker stop --time 5 "$neo4j" >/dev/null' EXIT
+          for attempt in {1..45}; do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' "$neo4j")" = healthy ]; then
+              break
+            fi
+            sleep 2
+          done
+          if [ "$(docker inspect --format '{{.State.Health.Status}}' "$neo4j")" != healthy ]; then
+            docker logs "$neo4j"
+            exit 1
+          fi
+          export GRAPH_WORKFLOW_NEO4J_URI="bolt://$(docker port "$neo4j" 7687/tcp)"
+          uv run --project backend --locked python -m pytest tests/test_local_graph_workflow.py \
+            -q -s --junitxml "$evidence/workflow.xml"
+          python - "$evidence/workflow.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          if len(cases) < 5 or any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("The local workflow requires all five scenarios to execute.")
+          PY
+      - name: Preserve completed browser evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: civilization-graph-workflow
+          path: ${{ runner.temp }}/civilization-graph-evidence
+          if-no-files-found: error
+          retention-days: 7
 
   graph-service:
     runs-on: ubuntu-latest
@@ -64,7 +121,11 @@ jobs:
         env:
           GRAPH_TEST_NEO4J_URI: bolt://127.0.0.1:${{ job.services.neo4j.ports[7687] }}
           GRAPH_TEST_NEO4J_PASSWORD: synthetic-ci-password
+          GRAPHITI_TELEMETRY_ENABLED: 'false'
         working-directory: graph-service
-        run: uv run --locked python -m pytest -q
+        run: |
+          test -n "$GRAPH_TEST_NEO4J_URI"
+          test -n "$GRAPH_TEST_NEO4J_PASSWORD"
+          uv run --locked python -m pytest -q
       - name: Build graph service image
         run: docker build graph-service
