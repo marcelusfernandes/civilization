@@ -61,3 +61,6 @@ data/
 /.neo4j-password
 /.graph-service-token
 /.graph-service.env
+
+# Synthetic local graph walkthrough state
+/.graph-fixture/

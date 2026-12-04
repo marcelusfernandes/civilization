@@ -78,6 +78,8 @@
     "stepNames": ["Graph Build", "Env Setup", "Run Simulation", "Report Generation", "Deep Interaction"]
   },
   "step1": {
+    "localSimulationUnavailable": "Simulation and reports for local graphs are unavailable during the provider transition.",
+    "retryBuild": "Retry graph build",
     "ontologyGeneration": "Ontology Generation",
     "ontologyCompleted": "Completed",
     "ontologyGenerating": "Generating",
@@ -85,7 +87,7 @@
     "ontologyDesc": "LLM analyzes document content and simulation requirements, extracts reality seeds, and auto-generates a suitable ontology structure",
     "analyzingDocs": "Analyzing documents...",
     "graphRagBuild": "GraphRAG Build",
-    "graphRagDesc": "Based on the generated ontology, documents are auto-chunked and sent to Zep to build a knowledge graph, extracting entities and relations, forming temporal memory and community summaries",
+    "graphRagDesc": "The graph service processes document chunks to build a knowledge graph from the generated entity and relationship types.",
     "entityNodes": "Entity Nodes",
     "relationEdges": "Relation Edges",
     "schemaTypes": "Schema Types",
@@ -319,6 +321,7 @@
     "unknownFile": "Unknown file"
   },
   "api": {
+    "localSimulationUnavailable": "Simulation and reports for local graphs are unavailable during the provider transition.",
     "projectNotFound": "Project not found: {id}",
     "projectDeleteFailed": "Project not found or deletion failed: {id}",
     "projectDeleted": "Project deleted: {id}",
@@ -391,6 +394,7 @@
     "initReportAgent": "Initializing Report Agent..."
   },
   "progress": {
+    "localGraphChunks": "Ingested {completed} of {total} text chunks",
     "initGraphService": "Initializing graph build service...",
     "textChunking": "Chunking text...",
     "creatingZepGraph": "Creating Zep graph...",

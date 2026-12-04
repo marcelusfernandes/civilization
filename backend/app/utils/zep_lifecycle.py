@@ -1,8 +1,7 @@
-"""Process-local lifecycle coordination for Zep Cloud graphs.
+"""Process-local lifecycle coordination for project graphs.
 
 The lock is intentionally keyed by graph ID so graph deletion/reset and a new
-simulation updater claim cannot pass each other between validation and their
-Cloud mutation.  It complements (but does not replace) a distributed lock in
+consumer claim cannot pass each other between validation and graph mutation.  It complements (but does not replace) a distributed lock in
 multi-worker deployments.
 """
 
