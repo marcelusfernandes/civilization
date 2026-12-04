@@ -16,6 +16,7 @@ from time import monotonic, sleep
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+import psutil
 import pytest
 
 from app.services.text_processor import TextProcessor
@@ -756,6 +757,10 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert retry.status_code == 409 and retry.json()["recoverable"] is True
     assert len(activity(south_graph)) == 2
 
+    # The FAILED status is published before the runner closes the OASIS
+    # interview subprocess. Let it finish before simulating a Flask restart.
+    failed_pid = status("sim_failed")["process_pid"]
+    wait_until(lambda: not psutil.pid_exists(failed_pid))
     restart()
     before_close = status("sim_north")
     stopped_orphan = backend.post("/api/simulation/stop", json={"simulation_id": "sim_north"})
@@ -774,7 +779,8 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     pause = state / "pause-activity-sim_failed-reddit"
     pause.touch()
     resume = "/api/simulation/sim_failed/resume-graph-sync"
-    assert backend.post(resume).status_code == 202
+    resumed = backend.post(resume)
+    assert resumed.status_code == 202, resumed.text
     wait_until((state / "activity-reached-sim_failed-reddit").exists)
     assert status("sim_failed")["runner_status"] == "stopping"
     assert backend.post(resume).status_code == 409

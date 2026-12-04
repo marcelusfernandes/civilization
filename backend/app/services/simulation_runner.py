@@ -1161,9 +1161,11 @@ class SimulationRunner:
                 state and state.runner_status == RunnerStatus.FAILED
                 and state.graph_memory_incomplete and state.local_graph_id == client.graph_id
                 and state.graph_sync and state.graph_sync.resumable
-                and not state.graph_sync.replaying and not cls.has_local_process(simulation_id)
+                and not state.graph_sync.replaying
             ):
                 raise ValueError("No completed simulation with resumable graph writes")
+            if cls.has_local_process(simulation_id):
+                raise SimulationStopPending("The simulation environment is still closing. Retry once it stops.")
             if GraphMemoryManager.get_updater(simulation_id) is not None:
                 if not GraphMemoryManager.discard_inactive_updater(simulation_id):
                     raise SimulationStopPending("The previous graph writer is still active")

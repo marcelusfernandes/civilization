@@ -1,6 +1,8 @@
 """Write simulation activity through the private Graphiti service."""
 
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 from queue import Empty, Full, Queue
 from threading import Condition, Event, Lock, Thread
 from uuid import UUID, uuid4, uuid5
@@ -43,6 +45,7 @@ class LocalGraphMemoryUpdater:
         self._total = 0
         self._progress = Condition()
         self._finished = False
+        self._log_hashes = {}
 
     @property
     def _running(self):
@@ -57,6 +60,16 @@ class LocalGraphMemoryUpdater:
     @staticmethod
     def eligible(data: dict) -> bool:
         return data.get("success") is not False and data.get("action_type") != "DO_NOTHING"
+
+    def track_action(self, data: dict, platform: str, position: int):
+        # Fingerprint even the tail that could not enter a full or failed queue.
+        # Separate streams make this independent of platform polling order.
+        digest = self._log_hashes.setdefault(platform, sha256())
+        digest.update(json.dumps([position, data], sort_keys=True, separators=(",", ":")).encode())
+
+    @property
+    def log_digests(self):
+        return {platform: h.hexdigest() for platform, h in self._log_hashes.items()}
 
     def make_activity(self, data: dict, platform: str, position: int) -> dict:
         try:
@@ -92,6 +105,7 @@ class LocalGraphMemoryUpdater:
     def add_activity_from_dict(self, data: dict, platform: str, *, position: int):
         if not self.eligible(data):
             return
+        self.track_action(data, platform, position)
         self._total += 1
         if self._worker_error or self._producer_error:
             return

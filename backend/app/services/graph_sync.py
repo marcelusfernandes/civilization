@@ -18,6 +18,7 @@ class GraphSync:
     committed: int = 0
     resumable: bool = False
     replaying: bool = False
+    log_digests: dict[str, str] = field(default_factory=dict)
 
     def snapshot(self, updater=None, *, failed=False):
         stats = updater.get_stats() if updater else {}
@@ -32,6 +33,7 @@ class GraphSync:
         if updater:
             stats = updater.get_stats()
             self.total, self.committed = stats["total"], stats["committed"]
+            self.log_digests = updater.log_digests
 
 
 def _logged_actions(directory, state, writer):
@@ -66,6 +68,7 @@ def _logged_actions(directory, state, writer):
                     continue
                 seen += 1
                 if writer.eligible(data):
+                    writer.track_action(data, platform, position)
                     eligible += 1
                     yield writer.make_activity(data, platform, position)
         if not ended or seen != count:
@@ -97,13 +100,14 @@ def reconcile(directory: Path, state, client: ProjectGraphClient, save):
     expected = dict(_receipt(group, action) for action in actions)
     if (
         not isinstance(receipts, dict) or not expected or len(expected) != len(actions)
-        or (sync.run_id and sync.total != len(actions))
+        or (sync.run_id and (sync.total != len(actions) or sync.log_digests != writer.log_digests))
         or len(receipts) < sync.committed
         or any(uid not in expected or expected[uid] != digest for uid, digest in receipts.items())
     ):
         raise LocalGraphMemoryIncomplete("graph receipts disagree with the action logs")
 
     sync.run_id, sync.total, sync.committed = run_id, len(actions), len(receipts)
+    sync.log_digests = writer.log_digests
     save(state)
     for uid, activity in zip(expected, actions):
         if uid in receipts:

@@ -74,6 +74,7 @@ def run(tmp_path, monkeypatch):
         log.write(b'{"event_type":"simulation_end"}\n')
         start = log.tell()
         for i in range(3):
+            writer.track_action(action(i), "twitter", log.tell())
             if i == 0:
                 client.ingest("append_activity", writer.make_activity(action(i), "twitter", log.tell()))
             log.write((json.dumps(action(i), ensure_ascii=False) + "\r\n").encode())
@@ -82,7 +83,7 @@ def run(tmp_path, monkeypatch):
         "sim_test", runner_status=RunnerStatus.FAILED, local_graph_id=client.graph_id,
         graph_memory_incomplete=True, twitter_completed=True, twitter_actions_count=3,
         current_round=3, total_rounds=3,
-        graph_sync=GraphSync(client.run_id, {"twitter": start}, 3, 1, True),
+        graph_sync=GraphSync(client.run_id, {"twitter": start}, 3, 1, True, log_digests=writer.log_digests),
     )
     client.written.clear()
     SimulationRunner._save_run_state(state)
@@ -111,12 +112,14 @@ def test_reconcile_skips_committed_rows_and_survives_lost_reply(run):
     assert client.run_id not in json.dumps(restored.to_dict())
 
 
-@pytest.mark.parametrize("problem", ["conflict", "truncated", "missing", "count", "wrong_run"])
+@pytest.mark.parametrize("problem", ["conflict", "truncated", "missing", "count", "wrong_run", "pending_changed"])
 def test_reconcile_conflicts_fail_before_any_write(run, problem):
     directory, state, client = run
     log = directory / "twitter" / "actions.jsonl"
     if problem == "conflict":
         client.receipts[next(iter(client.receipts))] = "invalid"
+    elif problem == "pending_changed":
+        log.write_bytes(log.read_bytes().replace("Olá 2".encode(), "Olá 9".encode()))
     elif problem == "truncated":
         log.write_bytes(log.read_bytes()[:-1])
     elif problem == "missing":
@@ -130,6 +133,29 @@ def test_reconcile_conflicts_fail_before_any_write(run, problem):
         reconcile(directory, state, client, SimulationRunner._save_run_state)
     assert not client.written
     assert state.graph_memory_incomplete
+
+
+def test_legacy_run_discovers_namespace_and_skips_every_verified_action(run):
+    directory, state, client = run
+    log = directory / "twitter" / "actions.jsonl"
+    log.write_bytes(log.read_bytes().split(b"\n", 1)[1])
+    writer = LocalGraphMemoryUpdater(client, "sim_test")
+    writer.run_id = client.run_id
+    client.receipts.clear()
+    with log.open("rb") as stream:
+        for index in range(3):
+            client.ingest("append_activity", writer.make_activity(action(index), "twitter", stream.tell()))
+            stream.readline()
+    client.written.clear()
+    state.graph_sync = None
+    state.error = "Graph memory finalization failed: activity drain timed out"
+    SimulationRunner._save_run_state(state)
+    restored = SimulationRunner._load_run_state("sim_test")
+    assert restored.graph_sync.resumable and restored.graph_sync.run_id is None
+    reconcile(directory, restored, client, SimulationRunner._save_run_state)
+    assert restored.graph_sync.committed == 3
+    assert restored.graph_sync.run_id == client.run_id
+    assert not client.written
 
 
 def test_resume_route_claims_once_and_publishes_verified_result(run, monkeypatch):

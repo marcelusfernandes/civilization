@@ -552,7 +552,7 @@ const fetchRunStatus = async () => {
   }
 }
 
-const initializeRun = async (startRequested = false) => {
+const initializeRun = async () => {
   if (!props.simulationId) return
   loadError.value = ''
   try {
@@ -560,8 +560,10 @@ const initializeRun = async (startRequested = false) => {
     if (!mounted) return
     if (!res.success || !res.data) throw new Error(res.error || t('common.unknownError'))
 
+    const { startSimulationRequested, ...historyState } = window.history.state || {}
+    if (startSimulationRequested) window.history.replaceState(historyState, '')
     const status = res.data.runner_status
-    if (shouldStartSimulation(res.data, startRequested)) {
+    if (shouldStartSimulation(res.data, startSimulationRequested)) {
       await doStartSimulation(status !== 'idle')
       return
     }
@@ -709,9 +711,7 @@ watch(() => props.systemLogs?.length, () => {
 onMounted(() => {
   mounted = true
   addLog(t('log.step3Init'))
-  const { startSimulationRequested, ...historyState } = window.history.state || {}
-  if (startSimulationRequested) window.history.replaceState(historyState, '')
-  void initializeRun(startSimulationRequested)
+  void initializeRun()
 })
 
 onUnmounted(() => {
