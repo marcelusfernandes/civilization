@@ -10,7 +10,7 @@ For example, upload a proposed fare change and ask *How would commuters, transit
 
 ## How a simulation works
 
-1. The language model defines the types of entities and relationships to extract. Zep Cloud builds a knowledge graph from the uploaded text.
+1. The language model defines the types of entities and relationships to extract. Graphiti builds a knowledge graph from the uploaded text and stores it in Neo4j.
 2. Civilization uses the graph to generate agent profiles, initial posts and a schedule.
 3. [OASIS](https://github.com/camel-ai/oasis) runs simulated Twitter and Reddit environments. Actions can update the graph as the simulation unfolds.
 4. The report agent searches the graph and can interview participants to write a report.
@@ -35,10 +35,11 @@ In PowerShell, use `Copy-Item .env.example .env` for the last command. Edit the 
 | `LLM_API_KEY` | API key for a provider with an OpenAI-compatible chat endpoint |
 | `LLM_BASE_URL` | Base URL supplied by the provider |
 | `LLM_MODEL_NAME` | Model identifier supported by that endpoint |
-| `ZEP_API_KEY` | API key from [Zep Cloud](https://app.getzep.com/) for the legacy simulation workflow |
 | `LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL`, `LLM_BOOST_MODEL_NAME` | Optional second provider for the Reddit side of parallel runs. Leave all three commented out to use the main provider for both platforms. |
 
 Uploaded text and simulated activity can be sent to external services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
+
+Start Neo4j and the private graph service using the [native setup instructions](docs/graph/private-runtime.md#configure-local-development).
 
 ```sh
 uv sync --project backend --python 3.11 --locked
@@ -46,13 +47,11 @@ npm run setup
 npm run dev
 ```
 
-For a graph-only workflow, set `GRAPH_PROVIDER=graphiti` and follow the [private Graphiti setup](docs/graph/private-runtime.md). It supports document upload, progress tracking, inspection and cleanup with local Neo4j storage. Simulation and reports for these local projects are pending provider migration.
-
 Open [Civilization](http://localhost:3000) and check the [backend health endpoint](http://localhost:5001/health). Use the language selector in the header to switch between English and Chinese. To run the two services separately, use `npm run frontend` and `npm run backend`.
 
 ## Docker
 
-With the same `.env`, run `docker compose up --build -d`. Compose builds the image from this checkout, exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services. To start the app with Graphiti and Neo4j, follow the [private runtime guide](docs/graph/private-runtime.md).
+Configure the model endpoints and secret files described in the [private runtime guide](docs/graph/private-runtime.md). Run `docker compose up --build -d --wait` to start the app, Graphiti and Neo4j. The app exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services.
 
 The [image workflow](.github/workflows/docker-image.yml) publishes `ghcr.io/marcelusfernandes/civilization` on a tag push or a manual publish from the default branch. Local builds work before the first image is published.
 

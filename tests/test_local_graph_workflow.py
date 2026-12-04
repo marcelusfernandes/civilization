@@ -187,7 +187,6 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
     assert success(backend.get(recovery_url))["copy_project_id"] is None
     assert backend.get(f"/api/graph/data/{graph_id}").status_code == 404
     assert {path: path.read_bytes() for path in original_files} == original_files
-    assert not (state / "zep-attempts.txt").exists()
 
 
 def test_two_project_upload_restart_resume_and_delete(servers):
@@ -445,7 +444,6 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert graph_data(south_graph) == south_data
     assert backend.delete(project_url).status_code == 200
     assert backend.delete(project_url).status_code == 404
-    assert not (state / "zep-attempts.txt").exists()
 
 
 def test_local_run_waits_for_activity_on_both_platforms(servers):
@@ -641,4 +639,3 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert sorted(activity(north_graph), key=lambda row: row["uuid"]) == sorted(
         north_activity, key=lambda row: row["uuid"],
     )
-    assert not (state / "zep-attempts.txt").exists()

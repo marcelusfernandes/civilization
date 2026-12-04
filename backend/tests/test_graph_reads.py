@@ -17,12 +17,13 @@ def test_graph_data_follows_short_and_empty_pages_and_enriches_endpoints():
         {"nodes": [{"uuid": "b", "name": "B"}], "next_cursor": None},
         {"edges": [{"uuid": "ab", "source_node_uuid": "a", "target_node_uuid": "b"}], "next_cursor": None},
     ]
-    graph = ProjectGraphReads(client).graph_data()
+    graph = ProjectGraphReads(client, page_size=2).graph_data()
     assert graph["graph_id"] == "my-graph"
     assert graph["node_count"] == 2
     assert graph["edge_count"] == 1
     assert graph["edges"][0]["source_node_name"] == "A"
     assert graph["edges"][0]["target_node_name"] == "B"
+    assert [args[1]["limit"] for args, _ in client.read.call_args_list] == [2] * 4
     assert [args[1]["cursor"] for args, _ in client.read.call_args_list] == [None, "opaque-1", "opaque-2", None]
 
 
@@ -76,3 +77,16 @@ def test_simulation_entity_reader_filters_after_following_all_pages():
     assert {node["uuid"] for node in organization.related_nodes} == {mira["uuid"], kite["uuid"]}
     with pytest.raises(GraphServiceError, match="does not match"):
         reader.get_all_nodes("foreign-graph")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_neighborhood_and_edge_reads_preserve_access_errors(status):
+    client = Mock(spec=ProjectGraphClient, graph_id="local_test")
+    reader = GraphEntityReader(ProjectGraphReads(client))
+    error = GraphServiceError("Access denied", code="unauthorized", status=status)
+    client.read.side_effect = error
+    with pytest.raises(GraphServiceError) as neighborhood:
+        reader.get_entity_with_context(client.graph_id, "entity")
+    with pytest.raises(GraphServiceError) as edges:
+        reader.get_all_edges(client.graph_id)
+    assert neighborhood.value is edges.value is error

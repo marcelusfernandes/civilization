@@ -56,17 +56,17 @@
   "projects": [
     {
       "project_id": "proj-lumen",
-      "graph_id": "graph-lumen",
+      "graph_id": "local_lumen",
       "text": "Mira works at Lumen. Lumen builds a kite."
     },
     {
       "project_id": "proj-lumen-2",
-      "graph_id": "graph-lumen-2",
+      "graph_id": "local_lumen-2",
       "text": "Mira works at Lumen. Lumen builds a glider."
     }
   ],
   "graph": {
-    "graph_id": "graph-lumen",
+    "graph_id": "local_lumen",
     "nodes": [
       {
         "uuid": "lumen-mira",
@@ -150,7 +150,7 @@
     "edge_count": 2
   },
   "empty_graph": {
-    "graph_id": "graph-empty",
+    "graph_id": "local_empty",
     "nodes": [],
     "edges": [],
     "node_count": 0,

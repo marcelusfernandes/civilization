@@ -5,6 +5,7 @@ import asyncio
 from contextvars import ContextVar
 from copy import deepcopy
 import json
+from importlib.util import find_spec
 import os
 import re
 from pathlib import Path
@@ -96,7 +97,6 @@ def run_synthetic_simulation():
 def serve_backend(port: int, service_port: int, state: Path, token_file: Path, synthetic_simulation: bool):
     sys.path.insert(0, str(ROOT / "backend"))
     os.environ.update(
-        GRAPH_PROVIDER="graphiti",
         GRAPH_SERVICE_URL=f"http://127.0.0.1:{service_port}",
         GRAPH_SERVICE_TOKEN="",
         GRAPH_SERVICE_TOKEN_FILE=str(token_file),
@@ -104,23 +104,15 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
         LLM_BASE_URL="http://127.0.0.1:1",
         FLASK_DEBUG="false",
     )
-    for name in ("ZEP_API_KEY", "ZEP_API_URL"):
-        os.environ.pop(name, None)
+    os.environ.pop("ZEP_API_KEY", None)
+    if find_spec("zep_cloud") is not None:
+        raise RuntimeError("The backend fixture requires an installation without the retired cloud SDK.")
 
     from app import create_app
     from app.config import Config
     from app.models.project import ProjectManager
     from app.services.report_agent import ReportManager
-    from app.utils import zep
     from app.utils.llm_client import LLMClient
-
-    def reject_zep(*args, **kwargs):
-        with (state / "zep-attempts.txt").open("a", encoding="utf-8") as log:
-            log.write("Unexpected Zep client creation\n")
-        raise AssertionError("Zep must not be used by the local fixture")
-
-    zep.get_zep_client = reject_zep
-    zep._cached_zep_client = reject_zep
 
     from app.services import oasis_profile_generator, simulation_config_generator
     from app.services.simulation_manager import SimulationManager
@@ -188,8 +180,8 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
             encoding="utf-8",
         )
         SimulationRunner.SCRIPTS_DIR = str(scripts)
-    if Config.ZEP_API_KEY is not None or Config.validate():
-        raise RuntimeError(f"Invalid fixture configuration: {Config.validate()}")
+    if errors := Config.validate():
+        raise RuntimeError(f"Invalid fixture configuration: {errors}")
     create_app().run(host="127.0.0.1", port=port, threaded=True, use_reloader=False)
 
 

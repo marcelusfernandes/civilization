@@ -4,13 +4,12 @@ import pytest
 
 from app import create_app
 from app.config import Config
-from app.services import simulation_manager as simulation_manager_module
 from app.services.simulation_manager import (
     SimulationManager,
     SimulationState,
     SimulationStatus,
 )
-from app.services.zep_entity_reader import FilteredEntities
+from app.services.entity_reader import FilteredEntities
 
 
 def _write_failed_state(root, simulation_id="sim_failed"):
@@ -70,7 +69,6 @@ def test_zero_entities_persists_failed_state_and_raises(tmp_path, monkeypatch):
             )
 
     monkeypatch.setattr(SimulationManager, "SIMULATION_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(simulation_manager_module, "ZepEntityReader", EmptyReader)
 
     manager = SimulationManager()
     state = SimulationState(
@@ -90,6 +88,7 @@ def test_zero_entities_persists_failed_state_and_raises(tmp_path, monkeypatch):
             simulation_id=state.simulation_id,
             simulation_requirement="requirement",
             document_text="document",
+            graph_reader=EmptyReader(),
         )
 
     persisted = json.loads(

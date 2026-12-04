@@ -1,11 +1,10 @@
 """
 模拟相关API路由
-Step2: Zep实体读取与过滤、OASIS模拟准备与运行（全程自动化）
+Step2: 图谱实体读取与过滤、OASIS模拟准备与运行（全程自动化）
 """
 
 import os
 import traceback
-from contextlib import nullcontext
 from flask import request, jsonify, send_file
 
 from . import simulation_bp
@@ -13,10 +12,8 @@ from .graph import _graph_service_failure, _local_graph_client, _require_local_g
 from ..config import Config
 from ..services.graph.client import GraphServiceError
 from ..services.graph.entity_reader import GraphEntityReader
-from ..services.graph.lifecycle import is_local_graph
 from ..services.graph.reads import ProjectGraphReads
 from ..services.local_graph_memory_updater import LocalGraphMemoryIncomplete
-from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.report_agent import ReportManager
 from ..services.simulation_manager import SimulationManager, SimulationStatus
@@ -25,10 +22,10 @@ from ..services.simulation_runner import (
     RunnerStatus,
     SimulationStopPending,
 )
-from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
+from ..services.graph_memory_manager import GraphMemoryManager
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
-from ..utils.zep_lifecycle import (
+from ..utils.graph_lifecycle import (
     get_graph_readers, graph_lifecycle_lock, register_graph_reader, unregister_graph_reader,
 )
 from ..models.project import ProjectManager, ProjectStatus
@@ -87,12 +84,6 @@ def _local_entity_reader(graph_id: str, *, project_id: str | None = None) -> Gra
     return GraphEntityReader(ProjectGraphReads(_local_graph_client(graph_id)))
 
 
-def _entity_reader(graph_id: str):
-    if is_local_graph(graph_id):
-        return _local_entity_reader(graph_id)
-    return ZepEntityReader()
-
-
 # ============== 实体读取接口 ==============
 
 @simulation_bp.route('/entities/<graph_id>', methods=['GET'])
@@ -107,11 +98,6 @@ def get_graph_entities(graph_id: str):
         enrich: 是否获取相关边信息（默认true）
     """
     try:
-        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
         
         entity_types_str = request.args.get('entity_types', '')
         entity_types = [t.strip() for t in entity_types_str.split(',') if t.strip()] if entity_types_str else None
@@ -119,7 +105,7 @@ def get_graph_entities(graph_id: str):
         
         logger.info(f"获取图谱实体: graph_id={graph_id}, entity_types={entity_types}, enrich={enrich}")
         
-        reader = _entity_reader(graph_id)
+        reader = _local_entity_reader(graph_id)
         result = reader.filter_defined_entities(
             graph_id=graph_id,
             defined_entity_types=entity_types,
@@ -146,13 +132,8 @@ def get_graph_entities(graph_id: str):
 def get_entity_detail(graph_id: str, entity_uuid: str):
     """获取单个实体的详细信息"""
     try:
-        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
         
-        reader = _entity_reader(graph_id)
+        reader = _local_entity_reader(graph_id)
         entity = reader.get_entity_with_context(graph_id, entity_uuid)
         
         if not entity:
@@ -181,15 +162,10 @@ def get_entity_detail(graph_id: str, entity_uuid: str):
 def get_entities_by_type(graph_id: str, entity_type: str):
     """获取指定类型的所有实体"""
     try:
-        if not is_local_graph(graph_id) and not Config.ZEP_API_KEY:
-            return jsonify({
-                "success": False,
-                "error": t('api.zepApiKeyMissing')
-            }), 500
         
         enrich = request.args.get('enrich', 'true').lower() == 'true'
         
-        reader = _entity_reader(graph_id)
+        reader = _local_entity_reader(graph_id)
         entities = reader.get_entities_by_type(
             graph_id=graph_id,
             entity_type=entity_type,
@@ -265,17 +241,16 @@ def create_simulation():
             }), 404
         
         graph_id = data.get('graph_id') or project.graph_id
-        if is_local_graph(project.graph_id) or is_local_graph(graph_id):
-            if graph_id != project.graph_id:
-                raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
-            _require_local_graph_owner(graph_id, project_id=project_id)
-
         if not graph_id:
             return jsonify({
                 "success": False,
                 "error": t('api.graphNotBuilt')
             }), 400
         
+        if graph_id != project.graph_id:
+            raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
+        _require_local_graph_owner(graph_id, project_id=project_id)
+
         manager = SimulationManager()
         state = manager.create_simulation(
             project_id=project_id,
@@ -434,7 +409,7 @@ def prepare_simulation():
     
     步骤：
     1. 检查是否已有完成的准备工作
-    2. 从Zep图谱读取并过滤实体
+    2. 从图谱读取并过滤实体
     3. 为每个实体生成OASIS Agent Profile（带重试机制）
     4. LLM智能生成模拟配置（带重试机制）
     5. 保存配置文件和预设脚本
@@ -492,11 +467,9 @@ def prepare_simulation():
                 "error": t('api.projectNotFound', id=state.project_id)
             }), 404
 
-        local_reader = None
-        if is_local_graph(project.graph_id) or is_local_graph(state.graph_id):
-            if state.graph_id != project.graph_id:
-                raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
-            local_reader = _local_entity_reader(state.graph_id, project_id=state.project_id)
+        if project.graph_id != state.graph_id:
+            raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
+        graph_reader = _local_entity_reader(state.graph_id, project_id=state.project_id)
 
         # 检查是否强制重新生成
         force_regenerate = data.get('force_regenerate', False)
@@ -541,9 +514,8 @@ def prepare_simulation():
         # 这样前端在调用prepare后立即就能获取到预期Agent总数
         try:
             logger.info(f"同步获取实体数量: graph_id={state.graph_id}")
-            reader = local_reader or ZepEntityReader()
             # 快速读取实体（不需要边信息，只统计数量）
-            filtered_preview = reader.filter_defined_entities(
+            filtered_preview = graph_reader.filter_defined_entities(
                 graph_id=state.graph_id,
                 defined_entity_types=entity_types_list,
                 enrich_with_edges=False  # 不获取边信息，加快速度
@@ -558,20 +530,17 @@ def prepare_simulation():
         
         task_manager = TaskManager()
         reader_id = f"prepare:{simulation_id}"
-        graph_guard = graph_lifecycle_lock(state.graph_id) if local_reader else nullcontext()
-        with graph_guard:
-            if local_reader:
-                _require_local_graph_owner(state.graph_id, project_id=state.project_id)
-                if reader_id in get_graph_readers(state.graph_id):
-                    raise GraphServiceError("Simulation preparation is already in progress.", status=409, code="preparation_in_progress")
+        with graph_lifecycle_lock(state.graph_id):
+            _require_local_graph_owner(state.graph_id, project_id=state.project_id)
+            if reader_id in get_graph_readers(state.graph_id):
+                raise GraphServiceError("Simulation preparation is already in progress.", status=409, code="preparation_in_progress")
             task_id = task_manager.create_task(
                 task_type="simulation_prepare",
                 metadata={"simulation_id": simulation_id, "project_id": state.project_id},
             )
             state.status = SimulationStatus.PREPARING
             manager._save_simulation_state(state)
-            if local_reader:
-                register_graph_reader(state.graph_id, reader_id)
+            register_graph_reader(state.graph_id, reader_id)
 
         # Capture locale before spawning background thread
         current_locale = get_locale()
@@ -662,7 +631,7 @@ def prepare_simulation():
                     use_llm_for_profiles=use_llm_for_profiles,
                     progress_callback=progress_callback,
                     parallel_profile_count=parallel_profile_count,
-                    graph_reader=local_reader,
+                    graph_reader=graph_reader,
                 )
 
             except Exception as e:
@@ -678,8 +647,7 @@ def prepare_simulation():
                 if result_state.status == SimulationStatus.FAILED:
                     error = result_state.error or "模拟准备失败"
             finally:
-                if local_reader:
-                    unregister_graph_reader(graph_id, reader_id)
+                unregister_graph_reader(graph_id, reader_id)
 
             if error is None:
                 task_manager.complete_task(task_id, result=result_state.to_simple_dict())
@@ -690,8 +658,7 @@ def prepare_simulation():
         try:
             threading.Thread(target=run_prepare, daemon=True).start()
         except RuntimeError as e:
-            if local_reader:
-                unregister_graph_reader(graph_id, reader_id)
+            unregister_graph_reader(graph_id, reader_id)
             state.status = SimulationStatus.FAILED
             state.error = str(e)
             manager._save_simulation_state(state)
@@ -1450,7 +1417,7 @@ def generate_profiles():
         use_llm = data.get('use_llm', True)
         platform = data.get('platform', 'reddit')
         
-        reader = _entity_reader(graph_id)
+        reader = _local_entity_reader(graph_id)
         filtered = reader.filter_defined_entities(
             graph_id=graph_id,
             defined_entity_types=entity_types,
@@ -1512,7 +1479,7 @@ def start_simulation():
             "simulation_id": "sim_xxxx",          // 必填，模拟ID
             "platform": "parallel",                // 可选: twitter / reddit / parallel (默认)
             "max_rounds": 100,                     // 可选: 最大模拟轮数，用于截断过长的模拟
-            "enable_graph_memory_update": false,   // 可选: 是否将Agent活动动态更新到Zep图谱记忆
+            "enable_graph_memory_update": false,   // 可选: 是否将Agent活动动态更新到图谱记忆
             "force": false                         // 可选: 强制重新开始（会停止运行中的模拟并清理日志）
         }
 
@@ -1523,7 +1490,7 @@ def start_simulation():
         - 适用于需要重新运行模拟的场景
 
     关于 enable_graph_memory_update：
-        - 启用后，模拟中所有Agent的活动（发帖、评论、点赞等）都会实时更新到Zep图谱
+        - 启用后，模拟中所有Agent的活动（发帖、评论、点赞等）都会实时更新到图谱
         - 这可以让图谱"记住"模拟过程，用于后续分析或AI对话
         - 需要模拟关联的项目有有效的 graph_id
         - 采用批量更新机制，减少API调用次数
@@ -1599,20 +1566,20 @@ def start_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
 
-        local_graph = is_local_graph(state.graph_id)
-        if local_graph:
-            project = ProjectManager.get_project(state.project_id)
-            if not project or project.graph_id != state.graph_id:
-                return jsonify({
-                    "success": False,
-                    "error": "The simulation references an older graph; prepare it again before starting",
-                }), 409
-            previous = SimulationRunner.get_run_state(simulation_id)
-            if (
-                previous and previous.runner_status == RunnerStatus.FAILED
-                and previous.graph_memory_incomplete and previous.local_graph_id == state.graph_id
-            ):
-                raise LocalGraphMemoryIncomplete("previous run did not finish writing")
+        project = ProjectManager.get_project(state.project_id)
+        if not project or not state.graph_id or project.graph_id != state.graph_id:
+            return jsonify({
+                "success": False,
+                "error": "The simulation references an older graph; prepare it again before starting",
+            }), 409
+        graph_id = state.graph_id
+        _require_local_graph_owner(graph_id, project_id=state.project_id)
+        previous = SimulationRunner.get_run_state(simulation_id)
+        if (
+            previous and previous.runner_status == RunnerStatus.FAILED
+            and previous.graph_memory_incomplete and previous.local_graph_id == graph_id
+        ):
+            raise LocalGraphMemoryIncomplete("previous run did not finish writing")
 
         force_restarted = False
         
@@ -1623,7 +1590,7 @@ def start_simulation():
 
             if is_prepared:
                 run_state = SimulationRunner.get_run_state(simulation_id)
-                updater = ZepGraphMemoryManager.get_updater(simulation_id)
+                updater = GraphMemoryManager.get_updater(simulation_id)
                 needs_finalization = bool(
                     run_state
                     and run_state.runner_status in {
@@ -1642,7 +1609,7 @@ def start_simulation():
                         or updater is not None
                     )
                 )
-                live_local_process = local_graph and SimulationRunner.has_local_process(simulation_id)
+                live_local_process = SimulationRunner.has_local_process(simulation_id)
                 if needs_finalization or live_local_process:
                     if not force:
                         return jsonify({
@@ -1701,102 +1668,66 @@ def start_simulation():
                     "error": t('api.simNotReady', status=state.status.value)
                 }), 400
         
-        # 获取图谱ID（用于图谱记忆更新）
-        graph_id = None
-        if enable_graph_memory_update or local_graph:
-            # The project is authoritative. A graph ID copied into an older
-            # simulation can outlive a project reset/rebuild and must not be
-            # used to resurrect writes to a deleted graph.
-            project = ProjectManager.get_project(state.project_id)
-            graph_id = project.graph_id if project else None
-            if local_graph and graph_id != state.graph_id:
+        with graph_lifecycle_lock(graph_id):
+            # Re-read both references under the same per-graph lock used
+            # by reset/delete. Keep the lock through updater creation in
+            # start_simulation so check -> claim is atomic.
+            refreshed_state = manager.get_simulation(simulation_id)
+            refreshed_project = (
+                ProjectManager.get_project(refreshed_state.project_id)
+                if refreshed_state
+                else None
+            )
+            current_graph_id = (
+                refreshed_project.graph_id if refreshed_project else None
+            )
+            if current_graph_id != graph_id:
                 return jsonify({
                     "success": False,
-                    "error": "The simulation references an older graph; prepare it again before starting",
+                    "error": (
+                        "The project graph changed while the simulation "
+                        "was starting; retry after refreshing the project"
+                    ),
                 }), 409
-            local_graph = is_local_graph(graph_id)
-            if not graph_id:
+            if (
+                refreshed_state.graph_id
+                and refreshed_state.graph_id != current_graph_id
+            ):
                 return jsonify({
                     "success": False,
-                    "error": t('api.graphIdRequiredForMemory')
-                }), 400
+                    "error": (
+                        "The simulation references an older graph; "
+                        "prepare it again before enabling graph memory"
+                    ),
+                }), 409
+            _require_local_graph_owner(graph_id, project_id=refreshed_state.project_id)
+            if refreshed_project.status != ProjectStatus.GRAPH_COMPLETED:
+                return jsonify({
+                    "success": False,
+                    "error": "The project graph must be completely built before simulation",
+                }), 409
 
-        graph_guard = (
-            graph_lifecycle_lock(graph_id)
-            if graph_id
-            else nullcontext()
-        )
-        with graph_guard:
-            if graph_id:
-                # Re-read both references under the same per-graph lock used
-                # by reset/delete. Keep the lock through updater creation in
-                # start_simulation so check -> claim is atomic.
-                refreshed_state = manager.get_simulation(simulation_id)
-                refreshed_project = (
-                    ProjectManager.get_project(refreshed_state.project_id)
-                    if refreshed_state
-                    else None
-                )
-                current_graph_id = (
-                    refreshed_project.graph_id if refreshed_project else None
-                )
-                if current_graph_id != graph_id:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The project graph changed while the simulation "
-                            "was starting; retry after refreshing the project"
-                        ),
-                    }), 409
-                if (
-                    refreshed_state.graph_id
-                    and refreshed_state.graph_id != current_graph_id
-                ):
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "The simulation references an older graph; "
-                            "prepare it again before enabling graph memory"
-                        ),
-                    }), 409
-                if local_graph:
-                    _require_local_graph_owner(graph_id)
-                    if refreshed_project.status != ProjectStatus.GRAPH_COMPLETED:
-                        return jsonify({
-                            "success": False,
-                            "error": "The project graph must be completely built before simulation",
-                        }), 409
-
-                active_reports = get_graph_readers(graph_id) if enable_graph_memory_update else []
-                if active_reports:
-                    return jsonify({
-                        "success": False,
-                        "error": (
-                            "A report is currently reading this graph; wait "
-                            "for report generation to finish before enabling "
-                            "graph memory updates"
-                        ),
-                        "active_reports": active_reports,
-                    }), 409
-                state = refreshed_state
-                logger.info(
-                    "启用图谱记忆更新: simulation_id=%s, graph_id=%s",
-                    simulation_id,
-                    graph_id,
-                )
+            active_reports = get_graph_readers(graph_id) if enable_graph_memory_update else []
+            if active_reports:
+                return jsonify({
+                    "success": False,
+                    "error": (
+                        "A report is currently reading this graph; wait "
+                        "for report generation to finish before enabling "
+                        "graph memory updates"
+                    ),
+                    "active_reports": active_reports,
+                }), 409
 
             # 启动模拟。启用图谱写入时仍持有 graph_guard，直到 updater
             # claim 与进程资源全部发布完成。
-            runner_options = {}
-            if local_graph and enable_graph_memory_update:
-                runner_options["local_client"] = _local_graph_client(graph_id)
             run_state = SimulationRunner.start_simulation(
                 simulation_id=simulation_id,
                 platform=platform,
                 max_rounds=max_rounds,
                 enable_graph_memory_update=enable_graph_memory_update,
                 graph_id=graph_id,
-                **runner_options,
+                local_client=_local_graph_client(graph_id) if enable_graph_memory_update else None,
             )
         
         response_data = run_state.to_dict()
@@ -2906,13 +2837,6 @@ def close_simulation_env():
             simulation_id=simulation_id,
             timeout=timeout
         )
-        
-        # 更新模拟状态
-        manager = SimulationManager()
-        state = manager.get_simulation(simulation_id)
-        if state and not is_local_graph(state.graph_id):
-            state.status = SimulationStatus.COMPLETED
-            manager._save_simulation_state(state)
         
         return jsonify({
             "success": result.get("success", False),

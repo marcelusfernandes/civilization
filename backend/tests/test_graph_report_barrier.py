@@ -9,7 +9,7 @@ from app.api import simulation as simulation_api
 from app.models.project import ProjectStatus
 from app.services.simulation_manager import SimulationStatus
 from app.services.simulation_runner import RunnerStatus
-from app.utils.zep_lifecycle import (
+from app.utils.graph_lifecycle import (
     get_graph_readers,
     unregister_graph_reader,
 )
@@ -23,8 +23,8 @@ def _json_result(result):
     return response.get_json(), status
 
 
-def test_report_generation_waits_for_zep_ingestion(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
+def test_report_generation_waits_for_graph_ingestion(monkeypatch):
+    simulation = SimpleNamespace(project_id="proj-1", graph_id="local_graph_1")
     monkeypatch.setattr(
         report_api,
         "SimulationManager",
@@ -47,7 +47,7 @@ def test_report_generation_waits_for_zep_ingestion(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
+        report_api.GraphMemoryManager,
         "get_updater",
         classmethod(lambda _cls, _simulation_id: object()),
     )
@@ -65,7 +65,7 @@ def test_report_generation_waits_for_zep_ingestion(monkeypatch):
 
 
 def test_active_rerun_does_not_return_a_stale_completed_report(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
+    simulation = SimpleNamespace(project_id="proj-1", graph_id="local_graph_1")
     monkeypatch.setattr(
         report_api,
         "SimulationManager",
@@ -93,7 +93,7 @@ def test_active_rerun_does_not_return_a_stale_completed_report(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
+        report_api.GraphMemoryManager,
         "get_updater",
         classmethod(lambda _cls, _simulation_id: object()),
     )
@@ -111,7 +111,7 @@ def test_active_rerun_does_not_return_a_stale_completed_report(monkeypatch):
 
 
 def test_failed_ingestion_cannot_generate_a_report_after_restart(monkeypatch):
-    simulation = SimpleNamespace(project_id="proj-1", graph_id="graph-1")
+    simulation = SimpleNamespace(project_id="proj-1", graph_id="local_graph_1")
     monkeypatch.setattr(
         report_api,
         "SimulationManager",
@@ -129,7 +129,7 @@ def test_failed_ingestion_cannot_generate_a_report_after_restart(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
+        report_api.GraphMemoryManager,
         "get_updater",
         classmethod(lambda _cls, _simulation_id: None),
     )
@@ -150,14 +150,17 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
     simulation = SimpleNamespace(
         simulation_id="sim-1",
         project_id="proj-1",
-        graph_id="graph-1",
+        graph_id="local_graph_1",
         status=SimulationStatus.READY,
     )
     project = SimpleNamespace(
         project_id="proj-1",
-        graph_id="graph-1",
+        graph_id="local_graph_1",
         status=ProjectStatus.GRAPH_COMPLETED,
         simulation_requirement="mock requirement",
+        graph_provider="graphiti",
+        zep_batch_id=None,
+        zep_batch_operation_id=None,
     )
     run_state = SimpleNamespace(runner_status=RunnerStatus.COMPLETED)
     worker_targets = []
@@ -200,16 +203,23 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
         report_api,
         "SimulationManager",
         lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
+            get_simulation=lambda _simulation_id: simulation,
+            list_simulations=lambda **kwargs: [],
         ),
     )
     monkeypatch.setattr(
         simulation_api,
         "SimulationManager",
         lambda: SimpleNamespace(
-            get_simulation=lambda _simulation_id: simulation
+            get_simulation=lambda _simulation_id: simulation,
+            list_simulations=lambda **kwargs: [],
         ),
     )
+    monkeypatch.setattr(
+        report_api.ProjectManager, "find_projects_by_graph_id",
+        classmethod(lambda cls, graph_id: [project]),
+    )
+    monkeypatch.setattr(report_api, "_local_graph_client", lambda graph_id: object())
     monkeypatch.setattr(
         report_api.ProjectManager,
         "get_project",
@@ -221,7 +231,7 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
         classmethod(lambda _cls, _simulation_id: run_state),
     )
     monkeypatch.setattr(
-        report_api.ZepGraphMemoryManager,
+        report_api.GraphMemoryManager,
         "get_updater",
         classmethod(lambda _cls, _simulation_id: None),
     )
@@ -246,7 +256,7 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        graph_api.ZepGraphMemoryManager,
+        graph_api.GraphMemoryManager,
         "get_simulation_ids_for_graph",
         classmethod(lambda _cls, _graph_id: []),
     )
@@ -267,7 +277,7 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
             body, status = _json_result(report_api.generate_report())
         assert status == 200
         report_id = body["data"]["report_id"]
-        assert get_graph_readers("graph-1") == [report_id]
+        assert get_graph_readers("local_graph_1") == [report_id]
         assert len(worker_targets) == 1
 
         with app.test_request_context(
@@ -286,12 +296,12 @@ def test_report_reader_lease_blocks_graph_start_and_delete(monkeypatch):
         assert runner_calls == []
 
         with pytest.raises(graph_api.GraphInUseError, match=f"report:{report_id}"):
-            graph_api._delete_referenced_graph("graph-1")
+            graph_api._delete_referenced_graph("local_graph_1")
 
         # Let the parked background report finish; its finally block must
         # release the lease even if report generation fails.
         worker_targets[0]()
-        assert get_graph_readers("graph-1") == []
+        assert get_graph_readers("local_graph_1") == []
     finally:
         if report_id:
-            unregister_graph_reader("graph-1", report_id)
+            unregister_graph_reader("local_graph_1", report_id)

@@ -14,10 +14,7 @@ from enum import Enum
 
 from ..config import Config
 from ..utils.logger import get_logger
-from .graph.client import GraphServiceError
 from .graph.entity_reader import GraphEntityReader
-from .graph.lifecycle import is_local_graph
-from .zep_entity_reader import ZepEntityReader
 from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
 from ..utils.locale import t
@@ -133,7 +130,7 @@ class SimulationManager:
     模拟管理器
     
     核心功能：
-    1. 从Zep图谱读取实体并过滤
+    1. 从图谱读取实体并过滤
     2. 生成OASIS Agent Profile
     3. 使用LLM智能生成模拟配置参数
     4. 准备预设脚本所需的所有文件
@@ -220,7 +217,7 @@ class SimulationManager:
         
         Args:
             project_id: 项目ID
-            graph_id: Zep图谱ID
+            graph_id: 图谱ID
             enable_twitter: 是否启用Twitter模拟
             enable_reddit: 是否启用Reddit模拟
             
@@ -254,13 +251,13 @@ class SimulationManager:
         progress_callback: Optional[callable] = None,
         parallel_profile_count: int = 3,
         *,
-        graph_reader: GraphEntityReader | None = None,
+        graph_reader: GraphEntityReader,
     ) -> SimulationState:
         """
         准备模拟环境（全程自动化）
         
         步骤：
-        1. 从Zep图谱读取并过滤实体
+        1. 从图谱读取并过滤实体
         2. 为每个实体生成OASIS Agent Profile（可选LLM增强，支持并行）
         3. 使用LLM智能生成模拟配置参数（时间、活跃度、发言频率等）
         4. 保存配置文件和Profile文件
@@ -293,18 +290,13 @@ class SimulationManager:
             sim_dir = self._get_simulation_dir(simulation_id)
             
             # ========== 阶段1: 读取并过滤实体 ==========
-            if is_local_graph(state.graph_id) and graph_reader is None:
-                raise GraphServiceError("A scoped graph reader is required to prepare a local simulation.")
             if progress_callback:
-                message = "progress.readingNodeData" if graph_reader else "progress.connectingZepGraph"
-                progress_callback("reading", 0, t(message))
-
-            reader = graph_reader or ZepEntityReader()
+                progress_callback("reading", 0, t("progress.readingNodeData"))
             
             if progress_callback:
                 progress_callback("reading", 30, t('progress.readingNodeData'))
             
-            filtered = reader.filter_defined_entities(
+            filtered = graph_reader.filter_defined_entities(
                 graph_id=state.graph_id,
                 defined_entity_types=defined_entity_types,
                 enrich_with_edges=True
@@ -339,7 +331,7 @@ class SimulationManager:
                 )
             
             generator = OasisProfileGenerator(
-                graph_id=state.graph_id, graph_reads=graph_reader.reads if graph_reader else None,
+                graph_id=state.graph_id, graph_reads=graph_reader.reads,
             )
             
             def profile_progress(current, total, msg):
@@ -367,7 +359,7 @@ class SimulationManager:
                 entities=filtered.entities,
                 use_llm=use_llm_for_profiles,
                 progress_callback=profile_progress,
-                graph_id=state.graph_id,  # 传入graph_id用于Zep检索
+                graph_id=state.graph_id,  # 传入graph_id用于图谱检索
                 parallel_count=parallel_profile_count,  # 并行生成数量
                 realtime_output_path=realtime_output_path,  # 实时保存路径
                 output_platform=realtime_platform  # 输出格式

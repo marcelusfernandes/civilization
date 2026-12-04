@@ -6,7 +6,6 @@ import pytest
 
 from app import create_app
 from app.api import graph as graph_api
-from app.config import Config
 from app.models.project import ProjectManager
 from app.services.graph import legacy_recovery
 from app.services.report_agent import ReportManager
@@ -24,13 +23,8 @@ def app(tmp_path, monkeypatch):
     ):
         monkeypatch.setattr(model, attr, str(tmp_path / directory))
 
-    def no_cloud(*args, **kwargs):
-        pytest.fail("Recovery must not construct a Zep client")
-
-    monkeypatch.setattr(Config, "ZEP_API_KEY", "fixture-unused")
-    monkeypatch.setattr(graph_api, "GraphBuilderService", no_cloud)
     app = create_app()
-    app.config.update(TESTING=True, GRAPH_PROVIDER="graphiti")
+    app.config.update(TESTING=True)
     return app
 
 

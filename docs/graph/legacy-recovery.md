@@ -2,8 +2,7 @@
 
 Open **Legacy projects** on the home page and choose the original project. This
 list includes projects without a saved simulation and projects that retain a
-Zep batch checkpoint. With the local graph provider configured, an old
-project bookmark opens the same recovery page.
+Zep batch checkpoint. An old project bookmark opens the same recovery page.
 
 The page checks retained files on the application host. It distinguishes
 extracted text from retained uploads. Recovery can extract the supported
@@ -48,8 +47,7 @@ The project-recovery tests cover legacy metadata with and without inputs,
 saved report access, a stale Zep batch, cancellation, failed staging, repeat
 submission and rollback. The private runtime integration fixture also builds
 a copy against Neo4j, injects an ingestion failure, restarts the processes,
-retries and discards the new graph. It checks the original artifacts byte for
-byte and rejects all Zep client creation. Follow the
+retries and discards the new graph. It checks the original artifacts byte for byte. Its backend runs in the locked application environment without a cloud SDK. Follow the
 [synthetic runtime setup](private-runtime.md#synthetic-walkthrough) to run it.
 
     uv run --project backend --locked python -m pytest backend/tests/test_legacy_recovery.py -q

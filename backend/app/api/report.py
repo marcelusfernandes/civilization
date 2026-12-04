@@ -14,17 +14,15 @@ from ..config import Config
 from ..services.report_agent import ReportAgent, ReportManager, ReportStatus
 from ..services.simulation_manager import SimulationManager
 from ..services.simulation_runner import SimulationRunner, RunnerStatus
-from ..services.graph.lifecycle import is_local_graph
 from ..services.graph.client import GraphServiceError
 from ..services.graph.reads import ProjectGraphReads
 from ..services.graphiti_report_tools import GraphitiReportTools
-from ..services.zep_tools import ZepToolsService
-from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
+from ..services.graph_memory_manager import GraphMemoryManager
 from ..models.project import ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
 from ..utils.locale import t, get_locale, set_locale
-from ..utils.zep_lifecycle import (
+from ..utils.graph_lifecycle import (
     graph_lifecycle_lock,
     register_graph_reader,
     unregister_graph_reader,
@@ -95,7 +93,7 @@ def generate_report():
             }), 404
 
         run_state = SimulationRunner.get_run_state(simulation_id)
-        updater = ZepGraphMemoryManager.get_updater(simulation_id)
+        updater = GraphMemoryManager.get_updater(simulation_id)
         active_statuses = {
             RunnerStatus.STARTING,
             RunnerStatus.RUNNING,
@@ -192,7 +190,7 @@ def generate_report():
                 else None
             )
             refreshed_run_state = SimulationRunner.get_run_state(simulation_id)
-            refreshed_updater = ZepGraphMemoryManager.get_updater(simulation_id)
+            refreshed_updater = GraphMemoryManager.get_updater(simulation_id)
             if (
                 refreshed_state is None
                 or refreshed_project is None
@@ -233,30 +231,31 @@ def generate_report():
                     ),
                 }), 409
 
-            if is_local_graph(graph_id):
-                pending = bool(ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id))
-                for simulation in manager.list_simulations(project_id=refreshed_project.project_id):
-                    candidate = SimulationRunner.get_run_state(simulation.simulation_id)
-                    if (
-                        candidate and candidate.local_graph_id == graph_id
-                        and candidate.graph_memory_incomplete
-                    ):
-                        if candidate.runner_status == RunnerStatus.FAILED:
-                            return jsonify({
-                                "success": False,
-                                "error": (
-                                    "Simulation graph memory is incomplete for this project. "
-                                    "Reset or delete the graph before reporting."
-                                ),
-                                "recoverable": True,
-                            }), 409
-                        pending = True
-                if pending:
-                    return jsonify({
-                        "success": False,
-                        "error": "Simulation graph ingestion is pending for this project",
-                        "ingestion_pending": True,
-                    }), 409
+            pending = bool(GraphMemoryManager.get_simulation_ids_for_graph(graph_id))
+            for simulation in manager.list_simulations(project_id=refreshed_project.project_id):
+                candidate = SimulationRunner.get_run_state(simulation.simulation_id)
+                if (
+                    candidate and candidate.local_graph_id == graph_id
+                    and candidate.graph_memory_incomplete
+                ):
+                    if candidate.runner_status == RunnerStatus.FAILED:
+                        return jsonify({
+                            "success": False,
+                            "error": (
+                                "Simulation graph memory is incomplete for this project. "
+                                "Reset or delete the graph before reporting."
+                            ),
+                            "recoverable": True,
+                        }), 409
+                    pending = True
+            if pending:
+                return jsonify({
+                    "success": False,
+                    "error": "Simulation graph ingestion is pending for this project",
+                    "ingestion_pending": True,
+                }), 409
+
+            _require_local_graph_owner(graph_id, project_id=refreshed_state.project_id)
 
             # Cached-report reuse is now part of the same atomic barrier, so a
             # concurrent rerun cannot make the returned report stale between
@@ -280,11 +279,9 @@ def generate_report():
                         }
                     })
 
-            agent_options = {}
-            if is_local_graph(graph_id):
-                agent_options["zep_tools"] = _local_report_tools(
-                    graph_id, project_id=refreshed_state.project_id, simulation_id=simulation_id,
-                )
+            graph_tools = _local_report_tools(
+                graph_id, project_id=refreshed_state.project_id, simulation_id=simulation_id,
+            )
 
             task_manager = TaskManager()
             task_id = task_manager.create_task(
@@ -312,7 +309,7 @@ def generate_report():
                         graph_id=graph_id,
                         simulation_id=simulation_id,
                         simulation_requirement=simulation_requirement,
-                        **agent_options,
+                        graph_tools=graph_tools,
                     )
 
                     def progress_callback(stage, progress, message):
@@ -727,16 +724,14 @@ def chat_with_report_agent():
             }), 409
 
         with graph_lifecycle_lock(graph_id):
-            agent_options = {}
-            if is_local_graph(graph_id):
-                agent_options["zep_tools"] = _local_report_tools(
-                    graph_id, project_id=state.project_id, simulation_id=simulation_id,
-                )
+            graph_tools = _local_report_tools(
+                graph_id, project_id=state.project_id, simulation_id=simulation_id,
+            )
             agent = ReportAgent(
                 graph_id=graph_id,
                 simulation_id=simulation_id,
                 simulation_requirement=project.simulation_requirement or "",
-                **agent_options,
+                graph_tools=graph_tools,
             )
             result = agent.chat(message=message, chat_history=chat_history)
 
@@ -1150,14 +1145,8 @@ def search_graph_tool():
             }), 400
         
         with graph_lifecycle_lock(graph_id):
-            options = {}
-            if is_local_graph(graph_id):
-                tools = _local_report_tools(graph_id)
-                if "as_of" in data:
-                    options["as_of"] = data["as_of"]
-            else:
-                tools = ZepToolsService()
-            result = tools.search_graph(graph_id=graph_id, query=query, limit=limit, **options)
+            tools = _local_report_tools(graph_id)
+            result = tools.search_graph(graph_id, query, limit=limit, as_of=data.get("as_of"))
 
         return jsonify({
             "success": True,
@@ -1199,7 +1188,7 @@ def get_graph_statistics_tool():
             }), 400
         
         with graph_lifecycle_lock(graph_id):
-            tools = _local_report_tools(graph_id) if is_local_graph(graph_id) else ZepToolsService()
+            tools = _local_report_tools(graph_id)
             result = tools.get_graph_statistics(graph_id)
 
         return jsonify({

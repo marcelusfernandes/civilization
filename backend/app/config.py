@@ -29,13 +29,8 @@ class Config:
     LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'https://api.openai.com/v1')
     LLM_MODEL_NAME = os.environ.get('LLM_MODEL_NAME', 'gpt-4o-mini')
     
-    # Zep配置
-    ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
-
-    # New graphs use the explicitly selected provider. Existing graphs keep theirs.
-    GRAPH_PROVIDER = os.environ.get('GRAPH_PROVIDER', 'zep')
-    # Private Graphiti runtime.
-    GRAPH_SERVICE_URL = os.environ.get('GRAPH_SERVICE_URL')
+    # Private Graphiti runtime. Compose overrides the loopback default.
+    GRAPH_SERVICE_URL = os.environ.get('GRAPH_SERVICE_URL', 'http://127.0.0.1:8000')
     GRAPH_SERVICE_TOKEN = os.environ.get('GRAPH_SERVICE_TOKEN')
     GRAPH_SERVICE_TOKEN_FILE = os.environ.get('GRAPH_SERVICE_TOKEN_FILE')
     GRAPH_SERVICE_TIMEOUT = os.environ.get('GRAPH_SERVICE_TIMEOUT', '65')
@@ -74,24 +69,17 @@ class Config:
         errors: list[str] = []
         if not cls.LLM_API_KEY:
             errors.append("LLM_API_KEY 未配置")
-        if cls.GRAPH_PROVIDER == "graphiti":
-            from .services.graph.client import GraphServiceClient, GraphServiceError
+        from .services.graph.client import GraphServiceClient, GraphServiceError
 
-            try:
-                GraphServiceClient.from_config({
-                    name: getattr(cls, name) for name in (
-                        "GRAPH_SERVICE_URL", "GRAPH_SERVICE_TOKEN",
-                        "GRAPH_SERVICE_TOKEN_FILE", "GRAPH_SERVICE_TIMEOUT",
-                    )
-                })
-            except GraphServiceError as error:
-                errors.append(str(error))
-        elif cls.GRAPH_PROVIDER != "zep":
-            errors.append("GRAPH_PROVIDER must be zep or graphiti")
-        elif not cls.ZEP_API_KEY:
-            errors.append("ZEP_API_KEY 未配置")
-        if os.environ.get("ZEP_API_URL"):
-            errors.append("ZEP_API_URL 不受支持；Civilization 仅连接 Zep Cloud")
+        try:
+            GraphServiceClient.from_config({
+                name: getattr(cls, name) for name in (
+                    "GRAPH_SERVICE_URL", "GRAPH_SERVICE_TOKEN",
+                    "GRAPH_SERVICE_TOKEN_FILE", "GRAPH_SERVICE_TIMEOUT",
+                )
+            })
+        except GraphServiceError as error:
+            errors.append(str(error))
         if cls.DEBUG:
             import warnings
             warnings.warn("Flask DEBUG mode is enabled. Do not use in production.", RuntimeWarning)

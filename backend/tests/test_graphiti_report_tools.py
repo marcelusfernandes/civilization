@@ -2,6 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.services.entity_reader import EntityNode
+from app.services.oasis_profile_generator import OasisProfileGenerator
 from app.services.graph.client import GraphServiceError
 from app.services.graph.reads import ProjectGraphReads
 from app.services.graphiti_report_tools import GraphitiReportTools
@@ -157,3 +159,33 @@ def test_interview_uses_the_bound_live_simulation(subject, monkeypatch):
     assert calls[0]["interviews"][0]["agent_id"] == 0
     assert result.to_dict()["simulation_id"] == "sim_north"
     assert "Live simulated reply" in result.to_text() and "live OASIS simulated" in result.to_text()
+
+
+@pytest.mark.parametrize("include_expired, historical", [(True, 2), (False, 0)])
+def test_panorama_counts_only_returned_history(subject, include_expired, historical):
+    tools, _ = subject
+    result = tools.panorama_search(GRAPH_ID, QUESTION, include_expired=include_expired).to_dict()
+    assert result["historical_count"] == len(result["historical_facts"]) == historical
+    assert result["active_count"] == 1
+    assert result["total_edges"] == result["active_count"] + historical
+
+
+def test_report_search_normalizes_and_caps_query(subject):
+    tools, transport = subject
+    query = " Ada  " * 1000
+    tools.quick_search(GRAPH_ID, query, limit=1000)
+    assert transport.operations == [("search_hybrid", {
+        "query": " ".join(query.split())[:1024], "scope": "edges", "limit": 500,
+    })]
+
+
+def test_profile_search_normalizes_and_caps_query(subject):
+    _, transport = subject
+    entity = EntityNode(uuid="a", name=" Ada  " * 1000, labels=["Person"], summary="", attributes={})
+    generator = OasisProfileGenerator(api_key="fixture-key", graph_reads=ProjectGraphReads(transport))
+    context = generator._search_graph_for_entity(entity)
+    [(operation, payload)] = transport.operations
+    assert operation == "search_hybrid" and payload["limit"] == 30
+    assert len(payload["query"]) == 1024
+    assert "  " not in payload["query"]
+    assert EDGES[0]["fact"] in context["facts"]

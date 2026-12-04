@@ -156,20 +156,15 @@
             <span class="step-title">{{ $t('step1.buildComplete') }}</span>
           </div>
           <div class="step-status">
-            <span v-if="currentPhase >= 2 && projectData?.graph_provider === 'graphiti'" class="badge success">
+            <span v-if="currentPhase >= 2" class="badge success">
               {{ $t('step1.ontologyCompleted') }}
             </span>
-            <span v-else-if="currentPhase >= 2" class="badge accent">{{ $t('step1.inProgress') }}</span>
           </div>
         </div>
         
         <div class="card-content">
-          <p v-if="projectData?.graph_provider === 'graphiti'" class="description">
-            {{ $t('step1.localSimulationUnavailable') }}
-          </p>
-          <p v-else class="description">{{ $t('step1.buildCompleteDesc') }}</p>
+          <p class="description">{{ $t('step1.buildCompleteDesc') }}</p>
           <button
-            v-if="projectData?.graph_provider !== 'graphiti'"
             class="action-btn" 
             :disabled="currentPhase < 2 || creatingSimulation"
             @click="handleEnterEnvSetup"
