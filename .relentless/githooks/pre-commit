@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Relentless pre-commit — refuse commits on main/master.
+# Installed into the consumer repo by core/scripts/install-githooks.sh.
+# After a successful check, an existing executable .git/hooks/pre-commit is chained.
+set -euo pipefail
+
+# Git for Windows can inherit a PATH from before WinGet installed jq.
+# Native jq emits CRLF by default, which breaks the comparisons below.
+if [[ "$OSTYPE" == msys* ]]; then
+  if ! command -v jq >/dev/null && [[ -x "$HOME/AppData/Local/Microsoft/WinGet/Links/jq.exe" ]]; then
+    export PATH="$HOME/AppData/Local/Microsoft/WinGet/Links:$PATH"
+  fi
+  jq() { command jq --binary "$@"; }
+fi
+
+payload="$(cat || true)"  # intentional: empty stdin ok
+
+# layers.githooks false: do nothing. A missing file, or a config with no layers
+# object, keeps the check (1.4.11 installed these hooks). Invalid JSON exits
+# and names the file. It must not be treated as layers-off.
+githooks_layer_off() {
+  local top cfg err has val
+  top="$(git rev-parse --show-toplevel 2>/dev/null || true)"  # intentional fail-soft: not every cwd is a checkout
+  cfg=""
+  if [[ -n "$top" && -f "${top}/.relentless/config.json" ]]; then
+    cfg="${top}/.relentless/config.json"
+  elif [[ -f .relentless/config.json ]]; then
+    cfg="$(pwd)/.relentless/config.json"
+  fi
+  [[ -n "$cfg" ]] || return 1
+  if ! err="$(jq empty "$cfg" 2>&1)"; then
+    echo "error: ${cfg} failed to parse: ${err}" >&2
+    exit 1
+  fi
+  has="$(jq -r 'has("layers")' "$cfg")"
+  if [[ "$has" != "true" ]]; then
+    return 1
+  fi
+  val="$(jq -r '.layers.githooks // false' "$cfg")"
+  [[ "$val" != "true" ]]
+}
+
+if githooks_layer_off; then
+  exit 0
+fi
+
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"  # intentional fail-soft: detached HEAD is not main/master
+
+if [[ "$branch" == "main" || "$branch" == "master" ]]; then
+  echo "relentless: refusing commit on ${branch}." >&2
+  echo "Commit on a feature branch (<type>/<n>-<slug>) instead." >&2
+  exit 1
+fi
+
+legacy="$(git rev-parse --git-common-dir)/hooks/pre-commit"
+self="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"
+legacy_abs="$(readlink -f "$legacy" 2>/dev/null || realpath "$legacy" 2>/dev/null || echo "$legacy")"
+if [[ -x "$legacy" && "$legacy_abs" != "$self" ]]; then
+  "$legacy" "$@" <<<"${payload}"
+fi

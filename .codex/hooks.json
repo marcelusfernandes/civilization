@@ -1,0 +1,24 @@
+{
+  "description": "relentless:owned. Runs the Relentless PreToolUse guards in Codex. codex-cli 0.165 does not run plugin-bundled hooks, and Codex loads this file only in a trusted project. Refreshed by bootstrap.sh while this marker stays.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$(git rev-parse --show-toplevel)/.relentless/codex-hook.sh\" pretool-gh-workflow",
+            "timeout": 30,
+            "statusMessage": "Relentless: gh workflow guard"
+          },
+          {
+            "type": "command",
+            "command": "bash \"$(git rev-parse --show-toplevel)/.relentless/codex-hook.sh\" pretool-reviewer-isolation",
+            "timeout": 30,
+            "statusMessage": "Relentless: role isolation guard"
+          }
+        ]
+      }
+    ]
+  }
+}
