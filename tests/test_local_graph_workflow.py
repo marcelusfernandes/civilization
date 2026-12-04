@@ -774,7 +774,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     # Recover after restarting Flask and Graphiti. The failed simulation wrote
     # only its Twitter action. The earlier, unrelated run must stay untouched.
     before = status("sim_failed")
-    assert before["graph_sync"] == dict(total=2, committed=1, pending=1, can_resume=True)
+    assert before["graph_sync"] == dict(total=2, committed=1, pending=1, writing=False, can_resume=True)
     (state / "fail-activity-sim_failed-reddit").unlink()
     pause = state / "pause-activity-sim_failed-reddit"
     pause.touch()
@@ -783,6 +783,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert resumed.status_code == 202, resumed.text
     wait_until((state / "activity-reached-sim_failed-reddit").exists)
     assert status("sim_failed")["runner_status"] == "stopping"
+    assert status("sim_failed")["graph_sync"]["writing"] is True
     assert backend.post(resume).status_code == 409
     assert report("sim_failed").status_code == 409
     assert backend.post(f"/api/graph/project/{south}/reset").status_code == 409
@@ -791,7 +792,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     after = status("sim_failed")
     assert after["runner_status"] == "completed", after["error"]
     assert after["started_at"] == before["started_at"]
-    assert after["graph_sync"] == dict(total=2, committed=2, pending=0, can_resume=False)
+    assert after["graph_sync"] == dict(total=2, committed=2, pending=0, writing=False, can_resume=False)
     assert not after["graph_memory_incomplete"]
     assert len(activity(south_graph)) == 3
     assert backend.post(resume).status_code == 409

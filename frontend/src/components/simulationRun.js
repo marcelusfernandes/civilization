@@ -3,7 +3,7 @@ const reportableStatuses = ['completed', 'stopped']
 // A failed run can have a backlog, but only an active writer is processing it.
 export function graphActivity(run) {
   const pending = run.graph_sync?.pending
-  if (!Number.isSafeInteger(pending) || pending <= 0) return null
+  if (run.graph_sync?.writing !== true || !Number.isSafeInteger(pending) || pending <= 0) return null
   if (run.runner_status === 'running') return { live: true, pending }
   if (run.runner_status === 'stopping') return { live: false, pending }
   return null

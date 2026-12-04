@@ -4,14 +4,17 @@ import { canGenerateSimulationReport, graphActivity, shouldStartSimulation } fro
 
 test('the graph hint requires an active writer and a confirmed positive backlog', () => {
   for (const runner_status of ['idle', 'starting', 'paused', 'stopped', 'completed', 'failed']) {
-    assert.equal(graphActivity({ runner_status, graph_sync: { pending: 2 } }), null)
+    assert.equal(graphActivity({ runner_status, graph_sync: { pending: 2, writing: true } }), null)
   }
   for (const runner_status of ['running', 'stopping']) {
     assert.equal(graphActivity({ runner_status, graph_memory_incomplete: true }), null)
     for (const pending of [0, -1, 0.5, null, undefined, '2']) {
-      assert.equal(graphActivity({ runner_status, graph_sync: { pending } }), null)
+      assert.equal(graphActivity({ runner_status, graph_sync: { pending, writing: true } }), null)
     }
-    assert.deepEqual(graphActivity({ runner_status, graph_sync: { pending: 2 } }), {
+    for (const writing of [false, undefined]) {
+      assert.equal(graphActivity({ runner_status, graph_sync: { pending: 2, writing } }), null)
+    }
+    assert.deepEqual(graphActivity({ runner_status, graph_sync: { pending: 2, writing: true } }), {
       live: runner_status === 'running', pending: 2
     })
   }

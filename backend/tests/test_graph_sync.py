@@ -36,6 +36,22 @@ def test_successful_writes_extend_the_idle_window():
     assert writer.get_stats()["committed"] == 8
 
 
+def test_failed_worker_stops_reporting_writes_while_rounds_continue():
+    def reject(*args):
+        raise GraphServiceError("rejected", status=403)
+
+    writer = LocalGraphMemoryUpdater(SimpleNamespace(graph_id="local_test", ingest=reject), "sim_test")
+    sync = GraphSync(run_id=writer.run_id)
+    writer.start()
+    writer.add_activity_from_dict(action(1), "twitter", position=0)
+    writer._worker_thread.join(5)
+    assert not writer._worker_thread.is_alive()
+    writer.add_activity_from_dict(action(2), "twitter", position=42)
+    assert sync.snapshot(writer) == dict(total=2, committed=0, pending=2, writing=False, can_resume=False)
+    with pytest.raises(LocalGraphMemoryIncomplete):
+        writer.stop()
+
+
 class Receipts:
     graph_id = "local_synthetic"
 
@@ -189,11 +205,11 @@ def test_resume_route_claims_once_and_publishes_verified_result(run, monkeypatch
         response = http.post("/sim_test")
         assert response.status_code == 202
         assert response.get_json()["data"]["graph_sync"] == dict(
-            total=3, committed=None, pending=None, can_resume=False,
+            total=3, committed=None, pending=None, writing=False, can_resume=False,
         )
         assert entered.wait(5)
         assert state.runner_status == RunnerStatus.STOPPING
-        assert state.to_dict()["graph_sync"] == dict(total=3, committed=1, pending=2, can_resume=False)
+        assert state.to_dict()["graph_sync"] == dict(total=3, committed=1, pending=2, writing=True, can_resume=False)
         assert http.post("/sim_test").status_code == 409
         assert SimulationRunner._load_run_state("sim_test").runner_status == RunnerStatus.FAILED
     finally:

@@ -24,12 +24,13 @@ class GraphSync:
     def snapshot(self, updater=None, *, failed=False):
         if self.replaying and self.verifying:
             # A lost reply can leave the local checkpoint behind Neo4j.
-            return {"total": self.total, "committed": None, "pending": None, "can_resume": False}
+            return {"total": self.total, "committed": None, "pending": None, "writing": False, "can_resume": False}
         stats = updater.get_stats() if updater else {}
         total = stats.get("total", self.total)
         committed = stats.get("committed", self.committed)
         return {
             "total": total, "committed": committed, "pending": total - committed,
+            "writing": not failed and total > committed and (self.replaying or stats.get("running", False)),
             "can_resume": failed and self.resumable and not self.replaying,
         }
 

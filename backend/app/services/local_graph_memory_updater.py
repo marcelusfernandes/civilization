@@ -193,5 +193,7 @@ class LocalGraphMemoryUpdater:
             "queued": self._queue.qsize(),
             "committed": self._committed,
             "total": self._total,
-            "running": self._running,
+            # Closing the producer still leaves an active drain. A failed
+            # consumer can also exit before the final simulation round.
+            "running": self._worker_thread.is_alive() and not self._worker_error and not self._aborted.is_set(),
         }

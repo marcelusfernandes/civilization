@@ -214,7 +214,8 @@ The separate graph service request timeouts still apply.
 Step 3 and both run-status endpoints show `graph_sync` with `committed`, `total`,
 `pending` and `can_resume`. Counts include successful actions except `DO_NOTHING`.
 While recovery checks receipts, `committed` and `pending` are null. The graph
-shows a processing notice only when the active queue has a positive backlog.
+shows a processing notice only when `writing` is true and `pending` is positive.
+A stopped writer can leave a backlog even while the simulation is running.
 If synchronization fails after the rounds finish, keep the original logs and
 graph. Wait for outstanding writes to settle, then choose **Resume Graphiti sync**
 or send `POST /api/simulation/<simulation_id>/resume-graph-sync` without a body.
