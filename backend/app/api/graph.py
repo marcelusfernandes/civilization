@@ -51,7 +51,7 @@ class GraphInUseError(RuntimeError):
 
 def _active_graph_consumers(graph_id: str) -> list[str]:
     active = {
-        reader_id if reader_id.startswith("inspector:") else f"report:{reader_id}"
+        reader_id if reader_id.startswith(("inspector:", "prepare:")) else f"report:{reader_id}"
         for reader_id in get_graph_readers(graph_id)
     }
     for simulation_id in ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id):
@@ -94,7 +94,7 @@ def _graph_service_failure(error):
     return jsonify({"success": False, "error": str(error), "code": error.code}), status
 
 
-def _require_local_graph_owner(graph_id: str) -> None:
+def _require_local_graph_owner(graph_id: str, *, project_id: str | None = None) -> None:
     projects = ProjectManager.find_projects_by_graph_id(graph_id)
     if not projects:
         raise GraphServiceError("Graph not found", status=404, code="graph_not_found")
@@ -103,6 +103,8 @@ def _require_local_graph_owner(graph_id: str) -> None:
             "A local graph must belong to exactly one project.",
             status=409, code="graph_provider_conflict",
         )
+    if project_id is not None and projects[0].project_id != project_id:
+        raise GraphServiceError("Simulation graph does not match its project.", status=409, code="graph_provider_conflict")
     project_graph_provider(projects[0], "zep")
 
 

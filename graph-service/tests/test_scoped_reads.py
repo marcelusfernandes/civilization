@@ -31,6 +31,12 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
     first, other, empty, missing = [f"{key}/{suffix}" for key in ("first", "other", "empty", "missing")]
     await runtime.start()
     project = runtime.for_project(first)
+
+    async def embed_query(input_data):
+        assert list(input_data) == ["mechanic employment"]
+        return [0.4, 0.3, 0.2, 0.1]
+
+    monkeypatch.setattr(project.graph.clients.embedder, "create", embed_query)
     group = project.group_id
     other_group = runtime.for_project(other).group_id
     empty_group = runtime.for_project(empty).group_id
@@ -45,7 +51,8 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
             for node in source["nodes"]:
                 fields = {
                     **node["attributes"], "name": node["name"], "summary": node["summary"],
-                    "uuid": prefix + node["uuid"], "name_embedding": [0.1, 0.2, 0.3, 0.4],
+                    "uuid": prefix + node["uuid"], "name_embedding": [0.4, 0.3, 0.2, 0.1]
+                    if node["uuid"] == "lumen-mira" else [-0.4, -0.3, -0.2, -0.1],
                 }
                 if node["created_at"]:
                     fields["created_at"] = datetime.fromisoformat(node["created_at"])
@@ -57,7 +64,8 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
                 fields = {
                     **edge["attributes"], "uuid": prefix + edge["uuid"], "name": edge["name"],
                     "fact": edge["fact"], "episodes": [prefix + episode for episode in edge["episodes"]],
-                    "fact_embedding": [0.4, 0.3, 0.2, 0.1],
+                    "fact_embedding": [0.4, 0.3, 0.2, 0.1]
+                    if edge["uuid"] == "lumen-employment" else [-0.4, -0.3, -0.2, -0.1],
                 }
                 if prefix and fields["uuid"].endswith("builds"):
                     fields["fact"] = "Lumen builds a glider."
@@ -82,7 +90,8 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
             MATCH (a:Entity {group_id: $group, uuid: 'lumen-mira'}),
                   (b:Entity {group_id: $other, uuid: 'other-lumen-org'})
             CREATE (a)-[:RELATES_TO {
-                group_id: $group, uuid: 'cross-project-fact', name: 'WORKS_AT', fact: 'Mira works at Lumen.'
+                group_id: $group, uuid: 'cross-project-fact', name: 'WORKS_AT', fact: 'Mira works at Lumen.',
+                created_at: datetime(), episodes: [], fact_embedding: [0.4, 0.3, 0.2, 0.1]
             }]->(b)
         """, group=group, other=other_group)
 
@@ -151,6 +160,16 @@ async def test_common_read_contracts_on_real_neo4j(settings, monkeypatch):
             assert (await success("search", query="Mira works", as_of="2026-02-01T00:00:00Z"))["edges"] == []
             assert (await success("search", query="kite", as_of="2024-01-01T00:00:00Z"))["edges"]
             assert (await operation("search", query="Mira works", as_of="2026-01-01")).status_code == 400
+
+            assert await success("search", query="mechanic employment") == {"nodes": [], "edges": []}
+            hybrid = await success("search_hybrid", query="mechanic employment", group_id=other_group)
+            assert hybrid == {"nodes": [source["nodes"][0]], "edges": [source["edges"][0]]}
+            other_hybrid = await success("search_hybrid", other, query="mechanic employment")
+            assert [node["uuid"] for node in other_hybrid["nodes"]] == ["other-lumen-mira"]
+            assert [edge["uuid"] for edge in other_hybrid["edges"]] == ["other-lumen-employment"]
+            assert (await success("search_hybrid", query="mechanic employment", scope="nodes", limit=1)) == {
+                "nodes": hybrid["nodes"], "edges": [],
+            }
 
             assert await success("list_nodes", empty) == {"nodes": [], "next_cursor": None}
             assert await success("list_edges", empty) == {"edges": [], "next_cursor": None}
