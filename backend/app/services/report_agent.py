@@ -1007,7 +1007,8 @@ class ReportAgent:
                 result = self.zep_tools.quick_search(
                     graph_id=self.graph_id,
                     query=query,
-                    limit=limit
+                    limit=limit,
+                    **({"as_of": parameters["as_of"]} if "as_of" in parameters else {}),
                 )
                 return result.to_text()
             
@@ -1209,7 +1210,10 @@ class ReportAgent:
             total_edges=context.get('graph_statistics', {}).get('total_edges', 0),
             entity_types=list(context.get('graph_statistics', {}).get('entity_types', {}).keys()),
             total_entities=context.get('total_entities', 0),
-            related_facts_json=json.dumps(context.get('related_facts', [])[:10], ensure_ascii=False, indent=2),
+            related_facts_json=json.dumps(
+                context.get("evidence", context.get("related_facts", []))[:10],
+                ensure_ascii=False, indent=2,
+            ),
         )
 
         try:

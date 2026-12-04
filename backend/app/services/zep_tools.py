@@ -29,6 +29,14 @@ from ..utils.zep import (
 logger = get_logger('civilization.zep_tools')
 
 
+def _fact_citation(edge: dict) -> str:
+    metadata = {key: edge.get(key) for key in (
+        "uuid", "fact_type", "source_node_uuid", "target_node_uuid", "created_at", "valid_at",
+        "invalid_at", "expired_at", "episodes", "evidence_status",
+    )}
+    return f'{edge["fact"]} [graph evidence {json.dumps(metadata, ensure_ascii=False)}]'
+
+
 @dataclass
 class SearchResult:
     """搜索结果"""
@@ -37,6 +45,8 @@ class SearchResult:
     nodes: List[Dict[str, Any]]
     query: str
     total_count: int
+    graph_evidence: bool = False
+    as_of: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -44,13 +54,24 @@ class SearchResult:
             "edges": self.edges,
             "nodes": self.nodes,
             "query": self.query,
-            "total_count": self.total_count
+            "total_count": self.total_count,
+            **({"as_of": self.as_of} if self.as_of is not None else {}),
         }
     
     def to_text(self) -> str:
         """转换为文本格式，供LLM理解"""
         text_parts = [f"搜索查询: {self.query}", f"找到 {self.total_count} 条相关信息"]
         
+        if self.graph_evidence:
+            heading = f"Business validity at {self.as_of}" if self.as_of else "Current graph facts"
+            text_parts.append(f"\n### {heading}")
+            accepted = [edge for edge in self.edges if edge.get("fact") in self.facts
+                        and (self.as_of is not None or edge["evidence_status"] == "current")]
+            text_parts.extend(_fact_citation(edge) for edge in accepted)
+            if not accepted:
+                text_parts.append("No matching facts in this validity window.")
+            return "\n".join(text_parts)
+
         if self.facts:
             text_parts.append("\n### 相关事实:")
             for i, fact in enumerate(self.facts, 1):
@@ -98,6 +119,7 @@ class EdgeInfo:
     valid_at: Optional[str] = None
     invalid_at: Optional[str] = None
     expired_at: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -111,7 +133,8 @@ class EdgeInfo:
             "created_at": self.created_at,
             "valid_at": self.valid_at,
             "invalid_at": self.invalid_at,
-            "expired_at": self.expired_at
+            "expired_at": self.expired_at,
+            **self.metadata,
         }
     
     def to_text(self, include_temporal: bool = False) -> str:
@@ -159,6 +182,7 @@ class InsightForgeResult:
     total_facts: int = 0
     total_entities: int = 0
     total_relationships: int = 0
+    evidence: List[Dict[str, Any]] = field(default_factory=list)
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -170,7 +194,8 @@ class InsightForgeResult:
             "relationship_chains": self.relationship_chains,
             "total_facts": self.total_facts,
             "total_entities": self.total_entities,
-            "total_relationships": self.total_relationships
+            "total_relationships": self.total_relationships,
+            **({"evidence": self.evidence} if self.evidence else {}),
         }
     
     def to_text(self) -> str:
@@ -192,7 +217,10 @@ class InsightForgeResult:
                 text_parts.append(f"{i}. {sq}")
         
         # 语义搜索结果
-        if self.semantic_facts:
+        if self.evidence:
+            text_parts.append("\n### Current graph facts")
+            text_parts.extend(_fact_citation(edge) for edge in self.evidence)
+        elif self.semantic_facts:
             text_parts.append(f"\n### 【关键事实】(请在报告中引用这些原文)")
             for i, fact in enumerate(self.semantic_facts, 1):
                 text_parts.append(f"{i}. \"{fact}\"")
@@ -238,6 +266,7 @@ class PanoramaResult:
     total_edges: int = 0
     active_count: int = 0
     historical_count: int = 0
+    graph_evidence: bool = False
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -264,6 +293,16 @@ class PanoramaResult:
             f"- 历史/过期事实: {self.historical_count}条"
         ]
         
+        if self.graph_evidence:
+            for status in ("current", "invalidated", "expired"):
+                text_parts.append(f"\n### {status.capitalize()} graph facts")
+                facts = [
+                    _fact_citation(edge.to_dict()) for edge in self.all_edges
+                    if edge.fact and edge.metadata["evidence_status"] == status
+                ]
+                text_parts.extend(facts or ["No matching facts returned."])
+            return "\n".join(text_parts)
+
         # 当前有效的事实（完整输出，不截断）
         if self.active_facts:
             text_parts.append(f"\n### 【当前有效事实】(模拟结果原文)")
@@ -364,6 +403,7 @@ class InterviewResult:
     # 统计
     total_agents: int = 0
     interviewed_count: int = 0
+    simulation_id: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -374,7 +414,8 @@ class InterviewResult:
             "selection_reasoning": self.selection_reasoning,
             "summary": self.summary,
             "total_agents": self.total_agents,
-            "interviewed_count": self.interviewed_count
+            "interviewed_count": self.interviewed_count,
+            **({"simulation_id": self.simulation_id} if self.simulation_id else {}),
         }
     
     def to_text(self) -> str:
@@ -388,6 +429,9 @@ class InterviewResult:
             "\n---",
             "\n### 采访实录",
         ]
+
+        if self.simulation_id:
+            text_parts.insert(1, f"Source: live OASIS simulated agent interviews ({self.simulation_id})")
 
         if self.interviews:
             for i, interview in enumerate(self.interviews, 1):
@@ -933,6 +977,9 @@ class ZepToolsService:
         return {
             "simulation_requirement": simulation_requirement,
             "related_facts": search_result.facts,
+            **({"evidence": [
+                edge for edge in search_result.edges if edge.get("evidence_status") == "current" and edge.get("fact")
+            ]} if search_result.graph_evidence else {}),
             "graph_statistics": stats,
             "entities": entities[:limit],  # 限制数量
             "total_entities": len(entities)
@@ -1018,6 +1065,13 @@ class ZepToolsService:
                 all_facts.append(fact)
                 seen_facts.add(fact)
         
+        if main_search.graph_evidence:
+            result.evidence = list({
+                edge["uuid"]: edge for edge in main_search.edges + all_edges
+                if edge.get("evidence_status") == "current" and edge.get("fact")
+            }.values())
+            all_edges = result.evidence
+
         result.semantic_facts = all_facts
         result.total_facts = len(all_facts)
         
@@ -1060,6 +1114,8 @@ class ZepToolsService:
                         "related_facts": related_facts  # 完整输出，不截断
                     })
             except Exception as e:
+                if main_search.graph_evidence:
+                    raise
                 logger.debug(f"获取节点 {uuid} 失败: {e}")
                 continue
         

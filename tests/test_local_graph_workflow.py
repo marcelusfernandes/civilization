@@ -19,6 +19,7 @@ from app.services.text_processor import TextProcessor
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "scripts" / "graph-local-fixture.py"
+REPORT_QUESTION = "Which partnership took shape?"
 
 
 def loopback_port():
@@ -113,7 +114,7 @@ def test_two_project_upload_restart_resume_and_delete(servers):
         filename = f"graph-collaboration-{region}.txt"
         text = (ROOT / "tests" / "fixtures" / filename).read_bytes()
         result = success(backend.post("/api/graph/ontology/generate", data={
-            "simulation_requirement": "Discuss the synthetic collaboration.",
+            "simulation_requirement": REPORT_QUESTION,
             "project_name": region.title(),
         }, files={"files": (filename, text, "text/plain")}))
         return result["project_id"]
@@ -286,15 +287,62 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert config["time_config"]["total_simulation_hours"] == 36
     assert config["event_config"]["hot_topics"] == ["research"]
     assert len(config["agent_configs"]) == 1
-    assert backend.post("/api/simulation/start", json={"simulation_id": simulation_id}).status_code == 409
 
     prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(prompts) == 3
-    north_evidence = north_data["edges"][0]["fact"]
-    south_evidence = south_data["edges"][0]["fact"]
+    north_evidence = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is None)
+    south_evidence = next(edge["fact"] for edge in south_data["edges"] if edge["invalid_at"] is None)
+    north_history = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is not None)
     assert north_evidence != south_evidence
     assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
     assert all("mathematician" in prompt and org["name"] in prompt for prompt in prompts)
+
+    # Keep the reporting walkthrough deterministic: use a terminal runner
+    # fixture and the real Graphiti/Neo4j graph, without launching model-driven OASIS.
+    assert backend.post("/api/report/generate", json={"simulation_id": simulation_id}).status_code == 409
+    run_state = state / "simulations" / simulation_id / "run_state.json"
+    run_state.write_text(json.dumps({
+        "runner_status": "completed", "local_graph_id": north_graph,
+        "graph_memory_incomplete": False,
+    }), encoding="utf-8")
+    pending_report = success(backend.post("/api/report/generate", json={"simulation_id": simulation_id}))
+
+    def completed_report():
+        response = backend.get(f"/api/report/{pending_report['report_id']}")
+        if response.status_code == 404:
+            return None
+        report = success(response)
+        assert report["status"] != "failed", report
+        return report if report["status"] == "completed" else None
+
+    report = wait_until(completed_report)
+    chat = success(backend.post("/api/report/chat", json={
+        "simulation_id": simulation_id, "message": REPORT_QUESTION,
+    }))
+    assert north_evidence in report["markdown_content"]
+    assert chat["response"] == north_evidence
+    assert chat["sources"] == [REPORT_QUESTION]
+    assert south_evidence not in report["markdown_content"]
+    prompts = [json.loads(line) for line in (state / "report-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(prompts) == 3
+    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
+    assert north_history not in prompts[0] and north_history not in prompts[-1]
+
+    stats = success(backend.post("/api/report/tools/statistics", json={"graph_id": north_graph}))
+    assert stats["total_nodes"] == north_data["node_count"]
+    search = success(backend.post("/api/report/tools/search", json={
+        "graph_id": north_graph, "query": REPORT_QUESTION,
+    }))
+    assert north_evidence in search["facts"] and north_history not in search["facts"]
+    matched = next(edge for edge in search["edges"] if edge["fact"] == north_evidence)
+    assert matched["episodes"] and matched["evidence_status"] == "current"
+    historical = success(backend.post("/api/report/tools/search", json={
+        "graph_id": north_graph, "query": "collaborates", "as_of": "2021-01-01T00:00:00Z",
+    }))
+    assert north_history in historical["facts"] and north_evidence not in historical["facts"]
+    (state / "fail-next-search").touch()
+    failed = backend.post("/api/report/tools/search", json={"graph_id": north_graph, "query": REPORT_QUESTION})
+    assert failed.status_code == 503 and failed.json()["success"] is False
 
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 200
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 404

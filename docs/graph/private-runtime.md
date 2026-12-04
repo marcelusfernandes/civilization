@@ -39,8 +39,11 @@ chunk settings. A force rebuild deletes the old graph and uses a fresh ID.
 All graph data stays in the project's Neo4j scope. Ontology generation and
 Graphiti extraction still call the configured model endpoints. Local graphs
 support entity browsing and simulation preparation, including Twitter and
-Reddit profiles. Starting simulations and generating reports for local graphs
-remain unavailable during the provider transition.
+Reddit profiles. Local reports and follow-up chat retrieve evidence from the
+simulation's project graph. Reports require a completed or stopped run with
+settled graph memory. Graph facts keep their episode references and business
+validity dates. Panorama search labels invalidated and expired facts separately.
+Interviews use the selected simulation's live OASIS environment.
 Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
 Reset or deletion keeps a legacy reference if the necessary Cloud operation
 fails. The provider of a previously built project is retained after reset.
