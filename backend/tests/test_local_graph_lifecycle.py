@@ -127,7 +127,10 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
     assert client.post("/api/simulation/create", json={
         "project_id": local.project_id, "graph_id": project.graph_id,
     }).status_code == 409
-    assert client.post("/api/report/tools/statistics", json={"graph_id": local.graph_id}).status_code == 409
+    statistics = "/api/report/tools/statistics"
+    assert client.post(statistics, json={"graph_id": local.graph_id}).status_code == 503
+    assert client.post(statistics, json={"graph_id": conflicting_ref.graph_id}).status_code == 409
+    assert client.post(statistics, json={"graph_id": "local_missing"}).status_code == 404
 
     # Exercise old/crafted simulation state and a configured cloud key too.
     monkeypatch.setattr(Config, "ZEP_API_KEY", "synthetic")

@@ -2,6 +2,9 @@
 
 Set `GRAPH_PROVIDER=graphiti` to build and inspect new Civilization graphs without Zep credentials. The private runtime owns Graphiti 0.32.1 and Neo4j driver 5.28.4 in the separate `graph-service/uv.lock`. The OASIS backend keeps its existing Python environment.
 
+Use the [legacy project recovery page](legacy-recovery.md) to inspect saved
+reports and create a new local copy from retained source.
+
 ## Configure local development
 
 Create the Neo4j password file described in [Local Neo4j](local-neo4j.md). Put a generated, printable ASCII bearer token of at least 32 characters in `.graph-service-token` beside it. For a disposable local setup, these commands generate both secrets without printing them. Run them in a fresh worktree with neither file present.
@@ -40,7 +43,11 @@ All graph data stays in the project's Neo4j scope. Ontology generation and
 Graphiti extraction still call the configured model endpoints. Local graphs
 support entity browsing and simulation preparation, including Twitter and
 Reddit profiles. Prepared local simulations can append activity to Graphiti.
-Reports for local graphs are unavailable during the report tool transition.
+Local reports and follow-up chat retrieve evidence from the simulation's
+project graph. Reports require a completed or stopped run with settled graph
+memory. Graph facts keep their episode references and business validity dates.
+Panorama search labels invalidated and expired facts separately. Interviews use
+the selected simulation's live OASIS environment.
 Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
 Reset or deletion keeps a legacy reference if the necessary Cloud operation
 fails. The provider of a previously built project is retained after reset.

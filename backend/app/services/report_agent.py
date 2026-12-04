@@ -13,6 +13,9 @@ import os
 import json
 import time
 import re
+import tempfile
+from pathlib import Path
+from threading import Lock
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -1007,7 +1010,8 @@ class ReportAgent:
                 result = self.zep_tools.quick_search(
                     graph_id=self.graph_id,
                     query=query,
-                    limit=limit
+                    limit=limit,
+                    **({"as_of": parameters["as_of"]} if "as_of" in parameters else {}),
                 )
                 return result.to_text()
             
@@ -1209,7 +1213,10 @@ class ReportAgent:
             total_edges=context.get('graph_statistics', {}).get('total_edges', 0),
             entity_types=list(context.get('graph_statistics', {}).get('entity_types', {}).keys()),
             total_entities=context.get('total_entities', 0),
-            related_facts_json=json.dumps(context.get('related_facts', [])[:10], ensure_ascii=False, indent=2),
+            related_facts_json=json.dumps(
+                context.get("evidence", context.get("related_facts", []))[:10],
+                ensure_ascii=False, indent=2,
+            ),
         )
 
         try:
@@ -1948,6 +1955,34 @@ class ReportManager:
     
     # 报告存储目录
     REPORTS_DIR = os.path.join(Config.UPLOAD_FOLDER, 'reports')
+    _json_lock = Lock()
+
+    @classmethod
+    def _write_json(cls, path: str, data: Dict[str, Any]) -> None:
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=os.path.dirname(path), delete=False,
+            ) as stream:
+                temporary_path = Path(stream.name)
+                json.dump(data, stream, ensure_ascii=False, indent=2)
+            # Windows can deny replacement while another thread holds the file open.
+            with cls._json_lock:
+                os.replace(temporary_path, path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    @classmethod
+    def _read_json(cls, path: str) -> Optional[Dict[str, Any]]:
+        with cls._json_lock:
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    text = stream.read()
+            except FileNotFoundError:
+                return None
+        return json.loads(text)
+
     
     @classmethod
     def _ensure_reports_dir(cls):
@@ -2133,8 +2168,7 @@ class ReportManager:
         """
         cls._ensure_report_folder(report_id)
         
-        with open(cls._get_outline_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(outline.to_dict(), f, ensure_ascii=False, indent=2)
+        cls._write_json(cls._get_outline_path(report_id), outline.to_dict())
         
         logger.info(t('report.outlineSaved', reportId=report_id))
     
@@ -2269,19 +2303,12 @@ class ReportManager:
             "updated_at": datetime.now().isoformat()
         }
         
-        with open(cls._get_progress_path(report_id), 'w', encoding='utf-8') as f:
-            json.dump(progress_data, f, ensure_ascii=False, indent=2)
+        cls._write_json(cls._get_progress_path(report_id), progress_data)
     
     @classmethod
     def get_progress(cls, report_id: str) -> Optional[Dict[str, Any]]:
         """获取报告生成进度"""
-        path = cls._get_progress_path(report_id)
-        
-        if not os.path.exists(path):
-            return None
-        
-        with open(path, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        return cls._read_json(cls._get_progress_path(report_id))
     
     @classmethod
     def get_generated_sections(cls, report_id: str) -> List[Dict[str, Any]]:
@@ -2475,10 +2502,6 @@ class ReportManager:
         """保存报告元信息和完整报告"""
         cls._ensure_report_folder(report.report_id)
         
-        # 保存元信息JSON
-        with open(cls._get_report_path(report.report_id), 'w', encoding='utf-8') as f:
-            json.dump(report.to_dict(), f, ensure_ascii=False, indent=2)
-        
         # 保存大纲
         if report.outline:
             cls.save_outline(report.report_id, report.outline)
@@ -2487,26 +2510,20 @@ class ReportManager:
         if report.markdown_content:
             with open(cls._get_report_markdown_path(report.report_id), 'w', encoding='utf-8') as f:
                 f.write(report.markdown_content)
-        
+
+        cls._write_json(cls._get_report_path(report.report_id), report.to_dict())
         logger.info(t('report.reportSaved', reportId=report.report_id))
     
     @classmethod
     def get_report(cls, report_id: str) -> Optional[Report]:
         """获取报告"""
-        path = cls._get_report_path(report_id)
-        
-        if not os.path.exists(path):
-            # 兼容旧格式：检查直接存储在reports目录下的文件
-            old_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
-            if os.path.exists(old_path):
-                path = old_path
-            else:
+        data = cls._read_json(cls._get_report_path(report_id))
+        if data is None:
+            # Older reports stored their JSON directly in the reports directory.
+            data = cls._read_json(os.path.join(cls.REPORTS_DIR, f"{report_id}.json"))
+            if data is None:
                 return None
-        
-        with open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        # 重建Report对象
+
         outline = None
         if data.get('outline'):
             outline_data = data['outline']
@@ -2526,6 +2543,8 @@ class ReportManager:
         markdown_content = data.get('markdown_content', '')
         if not markdown_content:
             full_report_path = cls._get_report_markdown_path(report_id)
+            if not os.path.exists(full_report_path):
+                full_report_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.md")
             if os.path.exists(full_report_path):
                 with open(full_report_path, 'r', encoding='utf-8') as f:
                     markdown_content = f.read()
@@ -2543,6 +2562,25 @@ class ReportManager:
             error=data.get('error')
         )
     
+    @classmethod
+    def has_replay_outline(cls, report_id: str) -> bool:
+        """Check whether the saved agent log can populate the report replay."""
+        try:
+            with open(cls._get_agent_log_path(report_id), encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict) or event.get("action") != "planning_complete":
+                        continue
+                    details = event.get("details")
+                    if isinstance(details, dict) and isinstance(details.get("outline"), dict):
+                        return True
+        except (OSError, UnicodeError):
+            return False
+        return False
+
     @classmethod
     def get_report_by_simulation(cls, simulation_id: str) -> Optional[Report]:
         """根据模拟ID获取报告"""
@@ -2565,32 +2603,36 @@ class ReportManager:
         return None
     
     @classmethod
-    def list_reports(cls, simulation_id: Optional[str] = None, limit: int = 50) -> List[Report]:
-        """列出报告"""
+    def list_reports(
+        cls, simulation_id: Optional[str] = None, limit: Optional[int] = 50,
+        *, skip_unreadable: bool = False,
+    ) -> List[Report]:
+        """List stored reports, including the old flat JSON layout."""
         cls._ensure_reports_dir()
-        
-        reports = []
+        reports = {}
+
         for item in os.listdir(cls.REPORTS_DIR):
             item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
             if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-            # 兼容旧格式：JSON文件
+                report_id = item
             elif item.endswith('.json'):
                 report_id = item[:-5]
+            else:
+                continue
+            if report_id in reports:
+                continue
+            try:
                 report = cls.get_report(report_id)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-        
-        # 按创建时间倒序
-        reports.sort(key=lambda r: r.created_at, reverse=True)
-        
-        return reports[:limit]
-    
+            except (OSError, ValueError, KeyError, TypeError):
+                if not skip_unreadable:
+                    raise
+                logger.warning("Skipping unreadable saved report: %s", report_id)
+                continue
+            if report and (simulation_id is None or report.simulation_id == simulation_id):
+                reports[report_id] = report
+
+        return sorted(reports.values(), key=lambda report: report.created_at, reverse=True)[:limit]
+
     @classmethod
     def delete_report(cls, report_id: str) -> bool:
         """删除报告（整个文件夹）"""

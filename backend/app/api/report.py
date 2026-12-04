@@ -9,11 +9,16 @@ import threading
 from flask import request, jsonify, send_file
 
 from . import report_bp
+from .graph import _graph_service_failure, _local_graph_client, _require_local_graph_owner
 from ..config import Config
 from ..services.report_agent import ReportAgent, ReportManager, ReportStatus
 from ..services.simulation_manager import SimulationManager
 from ..services.simulation_runner import SimulationRunner, RunnerStatus
 from ..services.graph.lifecycle import is_local_graph
+from ..services.graph.client import GraphServiceError
+from ..services.graph.reads import ProjectGraphReads
+from ..services.graphiti_report_tools import GraphitiReportTools
+from ..services.zep_tools import ZepToolsService
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..models.project import ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
@@ -26,6 +31,13 @@ from ..utils.zep_lifecycle import (
 )
 
 logger = get_logger('civilization.api.report')
+
+
+def _local_report_tools(graph_id, *, project_id=None, simulation_id=None):
+    _require_local_graph_owner(graph_id, project_id=project_id)
+    return GraphitiReportTools(
+        ProjectGraphReads(_local_graph_client(graph_id)), simulation_id=simulation_id,
+    )
 
 
 # ============== 报告生成接口 ==============
@@ -245,9 +257,6 @@ def generate_report():
                         "error": "Simulation graph ingestion is pending for this project",
                         "ingestion_pending": True,
                     }), 409
-                # The local report provider is introduced separately. This
-                # gate follows memory admission so conflicts remain visible.
-                return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
 
             # Cached-report reuse is now part of the same atomic barrier, so a
             # concurrent rerun cannot make the returned report stale between
@@ -270,6 +279,12 @@ def generate_report():
                             "already_generated": True
                         }
                     })
+
+            agent_options = {}
+            if is_local_graph(graph_id):
+                agent_options["zep_tools"] = _local_report_tools(
+                    graph_id, project_id=refreshed_state.project_id, simulation_id=simulation_id,
+                )
 
             task_manager = TaskManager()
             task_id = task_manager.create_task(
@@ -296,7 +311,8 @@ def generate_report():
                     agent = ReportAgent(
                         graph_id=graph_id,
                         simulation_id=simulation_id,
-                        simulation_requirement=simulation_requirement
+                        simulation_requirement=simulation_requirement,
+                        **agent_options,
                     )
 
                     def progress_callback(stage, progress, message):
@@ -351,6 +367,8 @@ def generate_report():
             }
         })
         
+    except GraphServiceError as error:
+        return _graph_service_failure(error)
     except Exception as e:
         logger.error(f"启动报告生成任务失败: {str(e)}")
         return jsonify({
@@ -464,7 +482,14 @@ def get_report(report_id: str):
         
         return jsonify({
             "success": True,
-            "data": report.to_dict()
+            "data": {
+                **report.to_dict(),
+                "saved_markdown_only": (
+                    report.status == ReportStatus.COMPLETED
+                    and bool(report.markdown_content and report.markdown_content.strip())
+                    and not ReportManager.has_replay_outline(report_id)
+                ),
+            },
         })
         
     except Exception as e:
@@ -692,31 +717,36 @@ def chat_with_report_agent():
                 "error": t('api.projectNotFound', id=state.project_id)
             }), 404
         
-        graph_id = state.graph_id or project.graph_id
-        if is_local_graph(graph_id) or is_local_graph(project.graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+        graph_id = project.graph_id
         if not graph_id:
+            return jsonify({"success": False, "error": t('api.missingGraphId')}), 400
+        if state.graph_id and state.graph_id != graph_id:
             return jsonify({
                 "success": False,
-                "error": t('api.missingGraphId')
-            }), 400
-        
-        simulation_requirement = project.simulation_requirement or ""
-        
-        # 创建Agent并进行对话
-        agent = ReportAgent(
-            graph_id=graph_id,
-            simulation_id=simulation_id,
-            simulation_requirement=simulation_requirement
-        )
-        
-        result = agent.chat(message=message, chat_history=chat_history)
-        
+                "error": "The simulation references an older graph; prepare it again before reporting",
+            }), 409
+
+        with graph_lifecycle_lock(graph_id):
+            agent_options = {}
+            if is_local_graph(graph_id):
+                agent_options["zep_tools"] = _local_report_tools(
+                    graph_id, project_id=state.project_id, simulation_id=simulation_id,
+                )
+            agent = ReportAgent(
+                graph_id=graph_id,
+                simulation_id=simulation_id,
+                simulation_requirement=project.simulation_requirement or "",
+                **agent_options,
+            )
+            result = agent.chat(message=message, chat_history=chat_history)
+
         return jsonify({
             "success": True,
             "data": result
         })
         
+    except GraphServiceError as error:
+        return _graph_service_failure(error)
     except Exception as e:
         logger.error(f"对话失败: {str(e)}")
         return jsonify({
@@ -1119,23 +1149,25 @@ def search_graph_tool():
                 "error": t('api.requireGraphIdAndQuery')
             }), 400
         
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+        with graph_lifecycle_lock(graph_id):
+            options = {}
+            if is_local_graph(graph_id):
+                tools = _local_report_tools(graph_id)
+                if "as_of" in data:
+                    options["as_of"] = data["as_of"]
+            else:
+                tools = ZepToolsService()
+            result = tools.search_graph(graph_id=graph_id, query=query, limit=limit, **options)
 
-        from ..services.zep_tools import ZepToolsService
-        
-        tools = ZepToolsService()
-        result = tools.search_graph(
-            graph_id=graph_id,
-            query=query,
-            limit=limit
-        )
-        
         return jsonify({
             "success": True,
             "data": result.to_dict()
         })
         
+    except GraphServiceError as error:
+        if error.status == 400:
+            return jsonify({"success": False, "error": str(error), "code": error.code}), 400
+        return _graph_service_failure(error)
     except Exception as e:
         logger.error(f"图谱搜索失败: {str(e)}")
         return jsonify({
@@ -1166,19 +1198,17 @@ def get_graph_statistics_tool():
                 "error": t('api.requireGraphId')
             }), 400
         
-        if is_local_graph(graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
+        with graph_lifecycle_lock(graph_id):
+            tools = _local_report_tools(graph_id) if is_local_graph(graph_id) else ZepToolsService()
+            result = tools.get_graph_statistics(graph_id)
 
-        from ..services.zep_tools import ZepToolsService
-        
-        tools = ZepToolsService()
-        result = tools.get_graph_statistics(graph_id)
-        
         return jsonify({
             "success": True,
             "data": result
         })
         
+    except GraphServiceError as error:
+        return _graph_service_failure(error)
     except Exception as e:
         logger.error(f"获取图谱统计失败: {str(e)}")
         return jsonify({

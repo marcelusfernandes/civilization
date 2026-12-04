@@ -57,6 +57,7 @@ class Project:
     # 错误信息
     error: Optional[str] = None
     graph_provider: Optional[str] = None
+    recovered_from_project_id: Optional[str] = None
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -78,6 +79,7 @@ class Project:
             "chunk_size": self.chunk_size,
             "chunk_overlap": self.chunk_overlap,
             "graph_provider": self.graph_provider,
+            "recovered_from_project_id": self.recovered_from_project_id,
             "error": self.error
         }
     
@@ -106,7 +108,8 @@ class Project:
             chunk_size=data.get('chunk_size', 500),
             chunk_overlap=data.get('chunk_overlap', 50),
             error=data.get('error'),
-            graph_provider=data.get('graph_provider')
+            graph_provider=data.get('graph_provider'),
+            recovered_from_project_id=data.get('recovered_from_project_id'),
         )
 
 

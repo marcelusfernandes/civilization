@@ -20,6 +20,7 @@ from app.services.text_processor import TextProcessor
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "scripts" / "graph-local-fixture.py"
+REPORT_QUESTION = "Which partnership took shape?"
 
 
 def loopback_port():
@@ -107,6 +108,88 @@ def success(response):
     return response.json()["data"]
 
 
+def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(servers):
+    backend, _, restart, _, state = servers
+    original_id = "proj_fixture_legacy"
+    legacy_graph = "fixture-zep-id"
+    extract_path = ROOT / "tests" / "fixtures" / "graph-collaboration-north.txt"
+    original = state / "projects" / original_id
+    original.mkdir(parents=True)
+    (original / "extracted_text.txt").write_bytes(extract_path.read_bytes())
+    (original / "project.json").write_text(json.dumps({
+        "project_id": original_id, "name": "Fixture recovery",
+        "status": "graph_building", "graph_id": legacy_graph,
+        "graph_build_task_id": "stale-task", "zep_batch_id": "stale-batch",
+        "zep_batch_operation_id": "stale-digest",
+        "simulation_requirement": "Discuss the synthetic collaboration.",
+    }), encoding="utf-8")
+    simulation = state / "simulations" / "sim_fixture_saved"
+    simulation.mkdir(parents=True)
+    (simulation / "state.json").write_text(json.dumps({
+        "project_id": original_id, "graph_id": legacy_graph,
+    }), encoding="utf-8")
+    reports = state / "reports"
+    reports.mkdir()
+    (reports / "report_fixture_saved.json").write_text(json.dumps({
+        "report_id": "report_fixture_saved", "simulation_id": simulation.name,
+        "graph_id": legacy_graph, "status": "completed",
+        "simulation_requirement": "Discuss the synthetic collaboration.",
+        "markdown_content": "# Stored fixture report",
+    }), encoding="utf-8")
+    original_files = {
+        path: path.read_bytes()
+        for directory in (original, simulation, reports) for path in directory.iterdir()
+    }
+
+    recovery_url = f"/api/graph/project/{original_id}/recovery"
+    details = success(backend.get(recovery_url))
+    assert details["can_recover"] and details["has_batch"]
+    assert details["copy_project_id"] is None
+    assert details["reports"][0]["report_id"] == "report_fixture_saved"
+    assert backend.post(recovery_url, json={"confirm": False}).status_code == 400
+    assert success(backend.get(recovery_url))["copy_project_id"] is None
+
+    created = backend.post(recovery_url, json={"confirm": True})
+    assert created.status_code == 201, created.text
+    copy_id = created.json()["data"]["project_id"]
+    assert copy_id != original_id
+
+    def build():
+        return success(backend.post("/api/graph/build", json={"project_id": copy_id}))
+
+    def terminal_task(task_id):
+        def terminal():
+            task = success(backend.get(f"/api/graph/task/{task_id}"))
+            return task if task["status"] in {"failed", "completed"} else None
+
+        return wait_until(terminal)
+
+    (state / "fail-next-append").touch()
+    first = build()
+    project_url = f"/api/graph/project/{copy_id}"
+    graph_id = success(backend.get(project_url))["graph_id"]
+    assert graph_id.startswith("local_")
+    assert graph_id != legacy_graph
+    assert terminal_task(first["task_id"])["status"] == "failed"
+    assert success(backend.get(f"/api/graph/project/{original_id}"))["graph_id"] == legacy_graph
+    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == "# Stored fixture report"
+
+    restart()
+    second = build()
+    assert success(backend.get(project_url))["graph_id"] == graph_id
+    assert second["task_id"] != first["task_id"]
+    assert terminal_task(second["task_id"])["status"] == "completed"
+    graph = success(backend.get(f"/api/graph/data/{graph_id}"))
+    assert "Ada Example" in {node["name"] for node in graph["nodes"]}
+
+    discarded = backend.delete(f"{recovery_url}/{copy_id}")
+    assert discarded.status_code == 200, discarded.text
+    assert success(backend.get(recovery_url))["copy_project_id"] is None
+    assert backend.get(f"/api/graph/data/{graph_id}").status_code == 404
+    assert {path: path.read_bytes() for path in original_files} == original_files
+    assert not (state / "zep-attempts.txt").exists()
+
+
 def test_two_project_upload_restart_resume_and_delete(servers):
     backend, service, restart, stop, state = servers
 
@@ -114,7 +197,7 @@ def test_two_project_upload_restart_resume_and_delete(servers):
         filename = f"graph-collaboration-{region}.txt"
         text = (ROOT / "tests" / "fixtures" / filename).read_bytes()
         result = success(backend.post("/api/graph/ontology/generate", data={
-            "simulation_requirement": "Discuss the synthetic collaboration.",
+            "simulation_requirement": REPORT_QUESTION,
             "project_name": region.title(),
         }, files={"files": (filename, text, "text/plain")}))
         return result["project_id"]
@@ -287,22 +370,65 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert config["time_config"]["total_simulation_hours"] == 36
     assert config["event_config"]["hot_topics"] == ["research"]
     assert len(config["agent_configs"]) == 1
+
+
+    prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(prompts) == 3
+    north_evidence = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is None)
+    south_evidence = next(edge["fact"] for edge in south_data["edges"] if edge["invalid_at"] is None)
+    north_history = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is not None)
+    assert north_evidence != south_evidence
+    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
+    assert all("mathematician" in prompt and org["name"] in prompt for prompt in prompts)
+
+    assert backend.post("/api/report/generate", json={"simulation_id": simulation_id}).status_code == 409
     started = success(backend.post("/api/simulation/start", json={"simulation_id": simulation_id}))
     assert started["graph_memory_update_enabled"] is False
     wait_until(lambda: success(backend.get(path + "/run-status"))["runner_status"] == "completed")
     closed = success(backend.post("/api/simulation/close-env", json={"simulation_id": simulation_id}))
     assert closed["result"]["fixture_closed"] is True
+    assert success(backend.get(path + "/run-status"))["runner_status"] == "completed"
     assert sorted(episodes(north_graph), key=lambda row: row["uuid"]) == sorted(
         recovered, key=lambda row: row["uuid"],
     )
+    pending_report = success(backend.post("/api/report/generate", json={"simulation_id": simulation_id}))
 
-    prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    def completed_report():
+        response = backend.get(f"/api/report/{pending_report['report_id']}")
+        if response.status_code == 404:
+            return None
+        report = success(response)
+        assert report["status"] != "failed", report
+        return report if report["status"] == "completed" else None
+
+    report = wait_until(completed_report)
+    chat = success(backend.post("/api/report/chat", json={
+        "simulation_id": simulation_id, "message": REPORT_QUESTION,
+    }))
+    assert north_evidence in report["markdown_content"]
+    assert chat["response"] == north_evidence
+    assert chat["sources"] == [REPORT_QUESTION]
+    assert south_evidence not in report["markdown_content"]
+    prompts = [json.loads(line) for line in (state / "report-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(prompts) == 3
-    north_evidence = north_data["edges"][0]["fact"]
-    south_evidence = south_data["edges"][0]["fact"]
-    assert north_evidence != south_evidence
     assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
-    assert all("mathematician" in prompt and org["name"] in prompt for prompt in prompts)
+    assert north_history not in prompts[0] and north_history not in prompts[-1]
+
+    stats = success(backend.post("/api/report/tools/statistics", json={"graph_id": north_graph}))
+    assert stats["total_nodes"] == north_data["node_count"]
+    search = success(backend.post("/api/report/tools/search", json={
+        "graph_id": north_graph, "query": REPORT_QUESTION,
+    }))
+    assert north_evidence in search["facts"] and north_history not in search["facts"]
+    matched = next(edge for edge in search["edges"] if edge["fact"] == north_evidence)
+    assert matched["episodes"] and matched["evidence_status"] == "current"
+    historical = success(backend.post("/api/report/tools/search", json={
+        "graph_id": north_graph, "query": "collaborates", "as_of": "2021-01-01T00:00:00Z",
+    }))
+    assert north_history in historical["facts"] and north_evidence not in historical["facts"]
+    (state / "fail-next-search").touch()
+    failed = backend.post("/api/report/tools/search", json={"graph_id": north_graph, "query": REPORT_QUESTION})
+    assert failed.status_code == 503 and failed.json()["success"] is False
 
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 200
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 404
@@ -435,12 +561,29 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
         assert row["uuid"] != south_activity[0]["uuid"]
     assert {row["description"].rsplit(" ", 1)[-1] for row in north_activity} == {"twitter", "reddit"}
     assert checkpoint(north_graph) == documents
-    # Report admission has passed its graph-memory barrier. The local report
-    # provider itself remains behind the separate report tool transition.
-    assert not report("sim_north").json().get("ingestion_pending", False)
-    # Leave the finished north process alive to exercise IPC ownership across
-    # a Flask restart while the graph remains queryable.
-    assert (north_dir / "env_status.json").exists()
+    env_status = north_dir / "env_status.json"
+    assert json.loads(env_status.read_text(encoding="utf-8"))["status"] == "alive"
+    admitted = success(report("sim_north"))
+    assert admitted["status"] == "generating"
+
+    def completed_activity_report():
+        response = backend.get(f"/api/report/{admitted['report_id']}")
+        if response.status_code == 404:
+            return None
+        result = success(response)
+        assert result["status"] != "failed", result
+        return result if result["status"] == "completed" else None
+
+    completed = wait_until(completed_activity_report)
+    assert "Ada Example" in completed["markdown_content"]
+    report_prompts = (state / "report-prompts.jsonl").read_text(encoding="utf-8")
+    assert all(episode["uuid"] in report_prompts for episode in north_activity)
+    interview = success(backend.post("/api/simulation/interview", json={
+        "simulation_id": "sim_north", "agent_id": 1, "platform": "reddit",
+        "prompt": "What happened?", "timeout": 10,
+    }))
+    assert interview["result"] == {"platform": "reddit", "response": "Synthetic interview response"}
+    assert status("sim_north")["runner_status"] == "completed"
 
     assert success(start("sim_disabled", False, "twitter"))["graph_memory_update_enabled"] is False
     wait_until(lambda: status("sim_disabled")["runner_status"] == "completed")
@@ -454,6 +597,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     (disabled_dir / "simulation_config.json").write_text(
         '{"hold_rounds_open": true}', encoding="utf-8",
     )
+
     def restart_disabled():
         response = start("sim_disabled", False, "twitter")
         if response.status_code == 400 and "force" in response.text.lower():
@@ -483,8 +627,10 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert len(activity(south_graph)) == 2
 
     restart()
+    before_close = status("sim_north")
     stopped_orphan = backend.post("/api/simulation/stop", json={"simulation_id": "sim_north"})
     assert success(stopped_orphan)["runner_status"] == "completed"
+    assert status("sim_north")["completed_at"] == before_close["completed_at"]
     assert json.loads((north_dir / "env_status.json").read_text(encoding="utf-8"))["status"] == "stopped"
     assert status("sim_failed")["runner_status"] == "failed"
     retry = start("sim_failed", False, force=True)
