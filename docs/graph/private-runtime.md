@@ -69,11 +69,15 @@ its environment available for interviews. Use `POST /api/simulation/close-env`
 with the simulation ID to release that environment without changing the
 completed run status.
 
-If the write retry or drain limit is exhausted, the run becomes `failed` and
+Each simulation has a bounded in-memory queue. The worker makes at most three
+attempts per activity and the runner allows up to two minutes for the final
+drain. If an activity cannot be queued, retried or drained, the run becomes `failed` and
 its run status includes `graph_memory_incomplete: true`. Once the worker has
 stopped, reset or delete the graph, rebuild from the project's source, and
 prepare a simulation against the new graph ID. Retrying start or stop on the
-failed run cannot make its partial graph successful.
+failed run cannot make its partial graph successful. If Flask restarted during
+the run, stop the simulation before resetting its graph. A surviving OASIS
+environment can close through its simulation-specific IPC when it is ready.
 
 ## Synthetic walkthrough
 

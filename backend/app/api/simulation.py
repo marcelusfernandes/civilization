@@ -1696,7 +1696,7 @@ def start_simulation():
                         or updater is not None
                     )
                 )
-                live_local_process = local_graph and simulation_id in SimulationRunner._processes
+                live_local_process = local_graph and SimulationRunner.has_local_process(simulation_id)
                 if needs_finalization or live_local_process:
                     if not force:
                         return jsonify({
@@ -1706,6 +1706,8 @@ def start_simulation():
                     logger.info(f"强制模式：先完成旧模拟终止 {simulation_id}")
                     try:
                         stopped = SimulationRunner.stop_simulation(simulation_id)
+                    except LocalGraphMemoryIncomplete:
+                        raise
                     except SimulationStopPending as error:
                         return jsonify({
                             "success": False,
@@ -1864,6 +1866,9 @@ def start_simulation():
             "data": response_data
         })
         
+    except SimulationStopPending as e:
+        return jsonify({"success": False, "error": str(e), "pending": True}), 409
+
     except LocalGraphMemoryIncomplete as e:
         return jsonify({"success": False, "error": str(e), "recoverable": True}), 409
 

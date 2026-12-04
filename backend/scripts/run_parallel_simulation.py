@@ -1582,18 +1582,26 @@ async def main():
     reddit_result: Optional[PlatformSimulation] = None
     
     if args.twitter_only:
-        twitter_result = await run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
-                                  strict_action_log=args.strict_action_log)
+        twitter_result = await run_twitter_simulation(
+            config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
+            strict_action_log=args.strict_action_log,
+        )
     elif args.reddit_only:
-        reddit_result = await run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
-                                  strict_action_log=args.strict_action_log)
+        reddit_result = await run_reddit_simulation(
+            config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
+            strict_action_log=args.strict_action_log,
+        )
     else:
         # 并行运行（每个平台使用独立的日志记录器）
         results = await asyncio.gather(
-            run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
-                                  strict_action_log=args.strict_action_log),
-            run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
-                                  strict_action_log=args.strict_action_log),
+            run_twitter_simulation(
+                config, simulation_dir, twitter_logger, log_manager, args.max_rounds,
+                strict_action_log=args.strict_action_log,
+            ),
+            run_reddit_simulation(
+                config, simulation_dir, reddit_logger, log_manager, args.max_rounds,
+                strict_action_log=args.strict_action_log,
+            ),
         )
         twitter_result, reddit_result = results
     

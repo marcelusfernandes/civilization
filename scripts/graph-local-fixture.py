@@ -231,7 +231,11 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
                 await asyncio.sleep(0.05)
         if (state / f"fail-activity-{suffix}").exists():
             raise TimeoutError("Synthetic activity timeout")
-        result = await ingestion.append_activity(project, payload)
+        token = scope.set(project.group_id)
+        try:
+            result = await ingestion.append_activity(project, payload)
+        finally:
+            scope.reset(token)
         lose_reply = state / f"lose-activity-reply-{suffix}"
         if lose_reply.exists():
             lose_reply.unlink()

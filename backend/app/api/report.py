@@ -143,8 +143,6 @@ def generate_report():
             }), 409
 
         graph_id = project.graph_id
-        if is_local_graph(graph_id) or is_local_graph(state.graph_id):
-            return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
         if not graph_id:
             return jsonify({
                 "success": False,
@@ -224,23 +222,32 @@ def generate_report():
                 }), 409
 
             if is_local_graph(graph_id):
-                if ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id):
-                    return jsonify({
-                        "success": False,
-                        "error": "Simulation graph ingestion is pending for this project",
-                        "ingestion_pending": True,
-                    }), 409
+                pending = bool(ZepGraphMemoryManager.get_simulation_ids_for_graph(graph_id))
                 for simulation in manager.list_simulations(project_id=refreshed_project.project_id):
                     candidate = SimulationRunner.get_run_state(simulation.simulation_id)
                     if (
                         candidate and candidate.local_graph_id == graph_id
                         and candidate.graph_memory_incomplete
                     ):
-                        return jsonify({
-                            "success": False,
-                            "error": "Simulation graph memory is incomplete for this project. Reset or delete the graph before reporting.",
-                            "recoverable": True,
-                        }), 409
+                        if candidate.runner_status == RunnerStatus.FAILED:
+                            return jsonify({
+                                "success": False,
+                                "error": (
+                                    "Simulation graph memory is incomplete for this project. "
+                                    "Reset or delete the graph before reporting."
+                                ),
+                                "recoverable": True,
+                            }), 409
+                        pending = True
+                if pending:
+                    return jsonify({
+                        "success": False,
+                        "error": "Simulation graph ingestion is pending for this project",
+                        "ingestion_pending": True,
+                    }), 409
+                # The local report provider is introduced separately. This
+                # gate follows memory admission so conflicts remain visible.
+                return jsonify({"success": False, "error": t('api.localSimulationUnavailable')}), 409
 
             # Cached-report reuse is now part of the same atomic barrier, so a
             # concurrent rerun cannot make the returned report stale between

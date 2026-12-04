@@ -392,6 +392,8 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     pause = state / "pause-activity-sim_north-reddit"
     lost_reply = state / "lose-activity-reply-sim_north-twitter"
     pause.touch()
+    stop_pause = state / "pause-activity-sim_south-reddit"
+    stop_pause.touch()
     lost_reply.touch()
 
     assert success(start("sim_north", True))["graph_memory_update_enabled"] is True
@@ -406,8 +408,15 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert backend.post(f"/api/graph/project/{north}/reset").status_code == 409
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 409
     assert backend.delete(f"/api/graph/project/{north}").status_code == 409
-    stopped = backend.post("/api/simulation/stop", json={"simulation_id": "sim_south"})
-    assert success(stopped)["runner_status"] == "stopped"
+    wait_until((state / "activity-reached-sim_south-reddit").exists)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stopped = pool.submit(backend.post, "/api/simulation/stop", json={"simulation_id": "sim_south"})
+        wait_until(lambda: status("sim_south")["runner_status"] == "stopping")
+        assert not stopped.done()
+        assert activity(south_graph) == []
+        assert backend.post(f"/api/graph/project/{south}/reset").status_code == 409
+        stop_pause.unlink()
+        assert success(stopped.result(timeout=20))["runner_status"] == "stopped"
     south_activity = activity(south_graph)
     assert len(south_activity) == 1 and south_activity[0]["description"].endswith("on reddit")
     assert "sim_south" in south_activity[0]["description"]
@@ -426,8 +435,12 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
         assert row["uuid"] != south_activity[0]["uuid"]
     assert {row["description"].rsplit(" ", 1)[-1] for row in north_activity} == {"twitter", "reddit"}
     assert checkpoint(north_graph) == documents
-    assert close("sim_north")["result"]["fixture_closed"] is True
-    assert status("sim_north")["runner_status"] == "completed"
+    # Report admission has passed its graph-memory barrier. The local report
+    # provider itself remains behind the separate report tool transition.
+    assert not report("sim_north").json().get("ingestion_pending", False)
+    # Leave the finished north process alive to exercise IPC ownership across
+    # a Flask restart while the graph remains queryable.
+    assert (north_dir / "env_status.json").exists()
 
     assert success(start("sim_disabled", False, "twitter"))["graph_memory_update_enabled"] is False
     wait_until(lambda: status("sim_disabled")["runner_status"] == "completed")
@@ -440,12 +453,16 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     wait_until(lambda: status("sim_failed")["runner_status"] == "failed")
     assert status("sim_failed")["graph_memory_incomplete"] is True
     assert "graph_timeout" in status("sim_failed")["error"]
-    assert report("sim_failed").status_code == 409
+    failed_report = report("sim_failed")
+    assert failed_report.status_code == 409 and failed_report.json()["recoverable"] is True
     retry = start("sim_failed", True, force=True)
     assert retry.status_code == 409 and retry.json()["recoverable"] is True
     assert len(activity(south_graph)) == 2
 
     restart()
+    stopped_orphan = backend.post("/api/simulation/stop", json={"simulation_id": "sim_north"})
+    assert success(stopped_orphan)["runner_status"] == "completed"
+    assert json.loads((north_dir / "env_status.json").read_text(encoding="utf-8"))["status"] == "stopped"
     assert status("sim_failed")["runner_status"] == "failed"
     retry = start("sim_failed", False, force=True)
     assert retry.status_code == 409 and retry.json()["recoverable"] is True

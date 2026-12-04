@@ -18,6 +18,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from queue import Queue
+from uuid import uuid4
+
+import psutil
 
 from ..config import Config
 from ..utils.logger import get_logger
@@ -36,6 +39,7 @@ logger = get_logger('civilization.simulation_runner')
 
 # 标记是否已注册清理函数
 _cleanup_registered = False
+_LOCAL_RUN_ENV = "CIVILIZATION_LOCAL_RUN_ID"
 
 # 平台检测
 IS_WINDOWS = sys.platform == 'win32'
@@ -153,6 +157,7 @@ class SimulationRunState:
     # 错误信息
     error: Optional[str] = None
     local_graph_id: Optional[str] = None
+    local_run_id: Optional[str] = None
     graph_memory_incomplete: bool = False
     
     # 进程ID（用于停止）
@@ -339,6 +344,7 @@ class SimulationRunner:
                 completed_at=data.get("completed_at"),
                 error=data.get("error"),
                 local_graph_id=data.get("local_graph_id"),
+                local_run_id=data.get("local_run_id"),
                 graph_memory_incomplete=data.get("graph_memory_incomplete", False),
                 process_pid=data.get("process_pid"),
             )
@@ -371,7 +377,8 @@ class SimulationRunner:
         state_file = os.path.join(sim_dir, "run_state.json")
         
         data = state.to_detail_dict()
-        
+        data["local_run_id"] = state.local_run_id
+
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -388,6 +395,27 @@ class SimulationRunner:
 
         cls._run_states[state.simulation_id] = state
     
+    @classmethod
+    def _orphaned_local_process(cls, state: SimulationRunState | None) -> psutil.Process | None:
+        """Recognize our simulation after Flask restarts without trusting a PID alone."""
+        if not state or not state.local_run_id or not state.process_pid:
+            return None
+        try:
+            process = psutil.Process(state.process_pid)
+            if process.environ().get(_LOCAL_RUN_ENV) == state.local_run_id and process.is_running():
+                return process
+        except psutil.NoSuchProcess:
+            return None
+        except psutil.AccessDenied as error:
+            raise SimulationStopPending("Cannot verify the previous simulation process") from error
+        return None
+
+    @classmethod
+    def has_local_process(cls, simulation_id: str) -> bool:
+        return simulation_id in cls._processes or cls._orphaned_local_process(
+            cls.get_run_state(simulation_id)
+        ) is not None
+
     @classmethod
     def start_simulation(
         cls,
@@ -448,6 +476,7 @@ class SimulationRunner:
             total_simulation_hours=total_hours,
             started_at=datetime.now().isoformat(),
             local_graph_id=graph_id if local_graph else None,
+            local_run_id=uuid4().hex if local_graph else None,
             graph_memory_incomplete=local_client is not None,
         )
         
@@ -466,6 +495,8 @@ class SimulationRunner:
                 existing and existing.runner_status in active_statuses
             ) or simulation_id in cls._processes or ZepGraphMemoryManager.get_updater(simulation_id) is not None:
                 raise ValueError(f"模拟已在运行或结束处理中: {simulation_id}")
+            if local_graph and cls._orphaned_local_process(existing) is not None:
+                raise SimulationStopPending("Close the previous simulation environment before starting again")
             if (
                 existing and existing.graph_memory_incomplete
                 and existing.local_graph_id == graph_id
@@ -593,6 +624,12 @@ class SimulationRunner:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
+            if local_graph:
+                env[_LOCAL_RUN_ENV] = state.local_run_id
+                try:
+                    os.unlink(os.path.join(sim_dir, "env_status.json"))
+                except FileNotFoundError:
+                    pass
             
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程
@@ -1087,10 +1124,24 @@ class SimulationRunner:
             if state.runner_status == RunnerStatus.STOPPED:
                 return state
 
+            process = cls._processes.get(simulation_id)
+            orphan = cls._orphaned_local_process(state) if process is None else None
             stopping_completed_local_run = bool(
                 state.local_graph_id and state.runner_status == RunnerStatus.COMPLETED
-                and simulation_id in cls._processes
+                and (process is not None or orphan is not None)
             )
+
+            if orphan is not None:
+                sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
+                if not SimulationIPCClient(sim_dir).check_env_alive():
+                    raise SimulationStopPending(
+                        "The previous simulation is still running. Wait for its environment to accept a close request."
+                    )
+                cls.close_simulation_env(simulation_id, timeout=5)
+                try:
+                    orphan.wait(timeout=5)
+                except psutil.TimeoutExpired as error:
+                    raise SimulationStopPending("The previous simulation environment is still closing") from error
 
             if state.graph_memory_incomplete and state.runner_status == RunnerStatus.FAILED:
                 raise LocalGraphMemoryIncomplete("previous run did not finish writing")
@@ -1124,7 +1175,6 @@ class SimulationRunner:
                 cls._sync_simulation_status(simulation_id, RunnerStatus.STOPPING)
 
             # 终止进程
-            process = cls._processes.get(simulation_id)
             if process and process.poll() is None:
                 try:
                     cls._terminate_process(process, simulation_id)
