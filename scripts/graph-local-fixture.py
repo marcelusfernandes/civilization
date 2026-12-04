@@ -164,7 +164,8 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
 
     oasis_profile_generator.create_chat_completion = profile_fixture
     simulation_config_generator.SimulationConfigGenerator._call_llm_with_retry = config_fixture
-    Config.UPLOAD_FOLDER = str(state / "uploads")
+    # Keep ReportAgent's log writers and ReportManager's readers under the same root.
+    Config.UPLOAD_FOLDER = str(state)
     Config.OASIS_SIMULATION_DATA_DIR = str(state / "simulations")
     ProjectManager.PROJECTS_DIR = str(state / "projects")
     ReportManager.REPORTS_DIR = str(state / "reports")

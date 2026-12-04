@@ -81,7 +81,7 @@ docker compose ps
 
 The services are `civilization`, `graph-service` and `neo4j`. Open
 [Civilization](http://localhost:3000/) and check [Flask health](http://localhost:5001/health).
-Compose connects Flask to `http://graph-service:8000` and Graphiti to
+The application ports respond once Flask and Vite finish starting. Compose connects Flask to `http://graph-service:8000` and Graphiti to
 `bolt://neo4j:7687`. It mounts both secret files where required. The graph
 service has no published port. Neo4j’s host ports are IPv4 loopback only.
 

@@ -69,7 +69,7 @@ docker compose ps
 
 三个服务名为 `civilization`、`graph-service` 和 `neo4j`。打开
 [Civilization](http://localhost:3000/) 并检查 [Flask 健康状态](http://localhost:5001/health)。
-Compose 在内部用 `http://graph-service:8000` 和 `bolt://neo4j:7687` 连接服务，
+Flask 和 Vite 完成启动后，应用端口才会响应。Compose 在内部用 `http://graph-service:8000` 和 `bolt://neo4j:7687` 连接服务，
 并挂载密码与令牌文件。Graphiti 端口保持私有，Neo4j 的 HTTP 7474 和 Bolt
 7687 默认仅映射到宿主机的 IPv4 回环地址。
 

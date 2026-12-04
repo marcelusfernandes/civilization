@@ -401,6 +401,10 @@ def test_two_project_upload_restart_resume_and_delete(servers):
         return report if report["status"] == "completed" else None
 
     report = wait_until(completed_report)
+    report_logs = success(backend.get(f"/api/report/{report['report_id']}/agent-log"))["logs"]
+    [planning] = [entry for entry in report_logs if entry["action"] == "planning_complete"]
+    assert planning["details"]["outline"]["title"] == "Synthetic report"
+    assert any(entry["action"] == "report_complete" for entry in report_logs)
     chat = success(backend.post("/api/report/chat", json={
         "simulation_id": simulation_id, "message": REPORT_QUESTION,
     }))
