@@ -163,6 +163,7 @@ const handleNextStep = (params = {}) => {
   // 构建路由参数
   const routeParams = {
     name: 'SimulationRun',
+    state: { startSimulationRequested: true },
     params: { simulationId: currentSimulationId.value },
     query: { graphMemory: params.enableGraphMemoryUpdate === false ? 'off' : 'on' }
   }

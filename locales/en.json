@@ -192,6 +192,16 @@
     "generating": "Generating"
   },
   "step3": {
+    "graphSyncLabel": "Graphiti action sync",
+    "graphSyncFinalizing": "Finalizing Graphiti action sync",
+    "graphSyncIncomplete": "Graphiti action sync is incomplete",
+    "graphSyncCompleted": "Graphiti action sync completed",
+    "graphSyncProgress": "{committed} of {total} actions saved · {pending} pending",
+    "graphSyncResume": "Resume Graphiti sync",
+    "graphSyncResuming": "Resuming…",
+    "graphSyncResumeFailed": "Could not resume Graphiti sync. {error}",
+    "runStatusFailed": "Could not load the simulation status. {error}",
+    "retryRunStatus": "Check status again",
     "startGenerateReport": "Generate Report",
     "generatingReport": "Starting...",
     "waitingForActions": "Waiting for agent actions...",

@@ -192,6 +192,16 @@
     "generating": "生成中"
   },
   "step3": {
+    "graphSyncLabel": "Graphiti 动作同步",
+    "graphSyncFinalizing": "正在完成 Graphiti 动作同步",
+    "graphSyncIncomplete": "Graphiti 动作同步未完成",
+    "graphSyncCompleted": "Graphiti 动作同步已完成",
+    "graphSyncProgress": "已保存 {committed} / {total} 个动作，剩余 {pending} 个",
+    "graphSyncResume": "恢复 Graphiti 同步",
+    "graphSyncResuming": "正在恢复…",
+    "graphSyncResumeFailed": "无法恢复 Graphiti 同步。{error}",
+    "runStatusFailed": "无法加载模拟状态。{error}",
+    "retryRunStatus": "重新检查状态",
     "startGenerateReport": "开始生成结果报告",
     "generatingReport": "启动中...",
     "waitingForActions": "正在等待智能体活动…",
