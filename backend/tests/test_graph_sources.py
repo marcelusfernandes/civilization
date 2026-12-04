@@ -7,6 +7,7 @@ import pytest
 from app import create_app
 from app.api import graph as graph_api
 from app.models.project import Project, ProjectManager
+from app.services import scenario_generator
 
 
 ONTOLOGY_URL = "/api/graph/ontology/generate"
@@ -44,6 +45,8 @@ def post_ontology(client, data, locale="en"):
         ({"simulation_requirement": " \n\t"}, "Enter a simulation requirement."),
         ({"simulation_requirement": " ", "source_type": "text", "source_text": SOURCE},
          "Enter a simulation requirement."),
+        ({"simulation_requirement": " \n", "source_type": "prompt"},
+         "Enter a simulation requirement."),
         ({"simulation_requirement": OBJECTIVE}, "Please upload at least one document file"),
         ({"simulation_requirement": OBJECTIVE, "source_type": "text"},
          "Paste some source text to continue."),
@@ -52,7 +55,7 @@ def post_ontology(client, data, locale="en"):
         ({"simulation_requirement": OBJECTIVE, "source_type": "upload", "source_text": SOURCE},
          "Please upload at least one document file"),
         ({"simulation_requirement": OBJECTIVE, "source_type": "other"},
-         "Choose a supported source type (upload or text)."),
+         "Choose a supported source type (upload, text, or prompt)."),
     ],
 )
 def test_invalid_source_does_not_create_project(graph_app, data, error):
@@ -119,6 +122,7 @@ def test_pasted_text_is_used_for_ontology_build_and_reopen(
         "document_texts": [SOURCE],
         "simulation_requirement": OBJECTIVE,
         "additional_context": None,
+        "hypothetical": False,
     }]
 
     build_inputs = []
@@ -185,6 +189,7 @@ def test_multipart_file_upload_remains_compatible(graph_app, source_type):
         ],
         "simulation_requirement": OBJECTIVE,
         "additional_context": "Analyze the first week.",
+        "hypothetical": False,
     }]
     reopened = client.get(f'/api/graph/project/{project["project_id"]}').json["data"]
     assert "source_text" not in reopened
@@ -192,3 +197,67 @@ def test_multipart_file_upload_remains_compatible(graph_app, source_type):
 
 def test_existing_project_metadata_defaults_to_upload():
     assert Project.from_dict({"project_id": "proj_existing"}).source_type == "upload"
+
+
+@pytest.mark.parametrize(
+    "first_result, locale, error",
+    [
+        ({"scenario": " \n\t"}, "en",
+         "The model couldn't generate a scenario. Try again or edit your simulation requirement."),
+        ({}, "en",
+         "The model couldn't generate a scenario. Try again or edit your simulation requirement."),
+        ({"scenario": []}, "en",
+         "The model couldn't generate a scenario. Try again or edit your simulation requirement."),
+        (RuntimeError("private upstream details"), "zh",
+         "模型未能生成情境。请重试或编辑模拟需求。"),
+    ],
+)
+def test_scenario_failure_can_retry_with_same_objective(
+    graph_app, monkeypatch, first_result, locale, error,
+):
+    app, ontology_inputs = graph_app
+    scenario = "A neighborhood association plans a library opening.\n\nResidents will join a planning meeting."
+    model_calls = []
+    results = iter((first_result, {"scenario": scenario.replace("\n", "\r\n")}))
+
+    class ScenarioModel:
+        def chat_json(self, *, messages):
+            model_calls.append(messages)
+            result = next(results)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    monkeypatch.setattr(scenario_generator, "LLMClient", ScenarioModel)
+    client = app.test_client()
+    form = {"source_type": "prompt", "simulation_requirement": OBJECTIVE}
+    response = post_ontology(client, form, locale)
+
+    assert response.status_code == 502
+    assert response.json == {
+        "success": False, "error": error, "code": "scenario_generation_failed",
+    }
+    assert ontology_inputs == []
+    assert ProjectManager.list_projects() == []
+
+    response = post_ontology(client, form, locale)
+    assert response.status_code == 200
+    saved = response.json["data"]
+    assert saved["source_type"] == "prompt"
+    assert saved["source_text"] == scenario
+    assert saved["simulation_requirement"] == OBJECTIVE
+    assert saved["files"] == []
+    saved_project = client.get(f'/api/graph/project/{saved["project_id"]}').json["data"]
+    assert saved_project["source_text"] == scenario
+    assert saved_project["simulation_requirement"] == OBJECTIVE
+    assert len(model_calls) == 2
+    for messages in model_calls:
+        assert messages[1] == {"role": "user", "content": OBJECTIVE}
+        assert "hypothetical" in messages[0]["content"]
+        assert ("请使用中文回答。" if locale == "zh" else "Please respond in English.") in messages[0]["content"]
+    assert ontology_inputs == [{
+        "document_texts": [scenario],
+        "simulation_requirement": OBJECTIVE,
+        "additional_context": None,
+        "hypothetical": True,
+    }]

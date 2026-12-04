@@ -414,12 +414,14 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { generateOntology, getProject, buildGraph, getTaskStatus, getGraphData } from '../api/graph'
 import { getPendingUpload, clearPendingUpload } from '../store/pendingUpload'
 import * as d3 from 'd3'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 
 // 当前项目ID（可能从'new'变为实际ID）
 const currentProjectId = ref(route.params.projectId)
@@ -569,7 +571,7 @@ const handleNewProject = async () => {
   const formData = getPendingUpload()
   
   if (!formData) {
-    error.value = '请返回首页并为项目提供源资料'
+    error.value = t('step1.noPendingSource')
     loading.value = false
     return
   }
@@ -577,7 +579,10 @@ const handleNewProject = async () => {
   try {
     loading.value = true
     currentPhase.value = 0 // 本体生成阶段
-    ontologyProgress.value = { message: '正在分析源资料...' }
+    const progressKey = formData.get('source_type') === 'prompt'
+      ? 'step1.generatingScenario'
+      : 'step1.analyzingSource'
+    ontologyProgress.value = { message: t(progressKey) }
     
     // 调用本体生成 API
     const response = await generateOntology(formData)

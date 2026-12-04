@@ -2,7 +2,13 @@
 
 [English](README.md) · [中文](README-ZH.md) · [License](LICENSE)
 
-Civilization simulates how people and organizations might respond to a change. On the home page, choose **Upload files** for PDF, Markdown or plain text, or choose **Paste text** to enter a passage directly. Describe what you want to explore in **Simulation Requirement**, then select **Start Engine**. When you reopen a project created from text, expand **Pasted source context** in the ontology step to review the passage and the requirement.
+Civilization simulates how people and organizations might respond to a change. Describe what you want to explore in **Simulation Requirement** and choose a source on the home page.
+
+- **Upload files** accepts PDF, Markdown and plain text.
+- **Paste text** uses a passage you supply directly.
+- **Generate a scenario** needs only your simulation requirement. An additional model call creates hypothetical starting conditions and saves them under **AI-generated assumptions**.
+
+Select **Start Engine**. The ontology step shows the objective with the saved passage or assumptions. Reopening the project or retrying its graph build uses the same saved source.
 
 For example, supply a proposed fare change and ask *How would commuters, transit operators and local businesses respond during the first 48 hours?* Compare what the simulated agents post, read the report and interview individual agents. The results describe a possible scenario and depend on the source material and model.
 

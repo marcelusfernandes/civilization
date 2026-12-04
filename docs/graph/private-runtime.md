@@ -150,9 +150,12 @@ errors, check the relevant URL, key, model and embedding dimension.
 
 ## Project behavior
 
-Start a project by uploading files or pasting text on the home page. Enter the
-objective separately in **Simulation Requirement**. On reopening a text
-project, expand **Pasted source context** in the ontology step.
+Start a project with **Upload files**, **Paste text**, or **Generate a scenario**.
+Enter the objective in **Simulation Requirement**. The scenario option needs only
+the objective and adds a model call to create hypothetical starting conditions.
+The ontology step shows the original requirement with **Pasted source context**
+or **AI-generated assumptions**. Graph retries read the saved text. If scenario
+generation fails, you can retry or edit the same requirement.
 
 The app saves the graph ID and provider before ingesting the first chunk. Open
 the project again to continue a build interrupted by an application restart.
@@ -273,7 +276,9 @@ uv run --project backend --locked python -m pytest tests/test_local_graph_workfl
 docker stop $neo4j
 ```
 
-The browser uploads the North and South fixture documents, builds each graph
+In English and Chinese, the browser retries a failed scenario generation,
+reopens the project, and verifies that the saved assumptions and objective are
+still visible. It also uploads the North and South fixture documents, builds each graph
 and renders two entities and their relationship. It retries a failed ingestion,
 reloads while a write is paused, opens an agent profile, picks a round limit and
 runs both simulated platforms. The English run has memory disabled and adds
@@ -284,7 +289,10 @@ original tool output, and ask “Which partnership took shape?” through the
 report-agent chat. The answer contains the project's graph fact. The screenshots
 include each evidence panel and the completed follow-up.
 
-The API scenarios also cover two-project isolation, process restart from a
+One API scenario runs the same objective through all three source modes to a
+report. It confirms that each graph ingests its own source and that graph retry
+after restart reuses the generated context without another scenario model call.
+The other API scenarios cover two-project isolation, process restart from a
 durable checkpoint, safe reset and deletion, legacy-copy rollback, an
 unavailable search, a lost write response and a failed final activity write.
 The scripted action emitter makes those failures reproducible. A separate
@@ -299,7 +307,7 @@ The temporary Flask and Graphiti processes reject external socket operations
 and fail the test if a connection or DNS lookup is attempted. Both
 environments reject a Zep SDK and drop inherited Zep credentials.
 
-GitHub Actions runs all five scenarios with `GRAPH_WORKFLOW_REQUIRED=1` and
+GitHub Actions runs all six scenarios with `GRAPH_WORKFLOW_REQUIRED=1` and
 fails if any scenario skips. The `civilization-graph-workflow` artifact holds
 the JUnit results and screenshots. To run only the API scenarios locally, set
 the three Neo4j and interpreter settings above and omit

@@ -21,8 +21,14 @@
             {{ $t('step1.ontologyDesc') }}
           </p>
 
-          <details v-if="projectData?.source_type === 'text' && projectData.source_text" class="project-source">
-            <summary>{{ $t('step1.savedSourceText') }}</summary>
+          <details
+            v-if="projectData?.source_text"
+            class="project-source"
+            :open="projectData.source_type === 'prompt'"
+          >
+            <summary>
+              {{ $t(projectData.source_type === 'prompt' ? 'step1.generatedScenario' : 'step1.savedSourceText') }}
+            </summary>
             <p class="project-source-text">{{ projectData.source_text }}</p>
             <p><strong>{{ $t('home.simulationPrompt') }}</strong></p>
             <p class="project-source-text">{{ projectData.simulation_requirement }}</p>
@@ -34,6 +40,14 @@
             <span>{{ ontologyProgress.message }}</span>
           </div>
           <p v-if="ontologyError" class="description" role="alert">{{ ontologyError }}</p>
+          <div v-if="ontologyError && pendingScenarioRequirement" class="scenario-retry">
+            <p><strong>{{ $t('home.simulationPrompt') }}</strong></p>
+            <p class="project-source-text">{{ pendingScenarioRequirement }}</p>
+            <div class="scenario-retry-actions">
+              <button class="action-btn" @click="$emit('retry-ontology')">{{ $t('step1.retryScenario') }}</button>
+              <RouterLink :to="{ name: 'Home' }">{{ $t('step1.editSimulationRequirement') }}</RouterLink>
+            </div>
+          </div>
 
           <!-- Detail Overlay -->
           <div v-if="selectedOntologyItem" class="ontology-detail-overlay">
@@ -214,13 +228,14 @@ const props = defineProps({
   projectData: Object,
   ontologyProgress: Object,
   ontologyError: String,
+  pendingScenarioRequirement: String,
   buildProgress: Object,
   buildError: String,
   graphData: Object,
   systemLogs: { type: Array, default: () => [] }
 })
 
-defineEmits(['next-step', 'retry-build'])
+defineEmits(['next-step', 'retry-build', 'retry-ontology'])
 
 const selectedOntologyItem = ref(null)
 const logContent = ref(null)
@@ -387,6 +402,7 @@ watch(() => props.systemLogs.length, () => {
 
 .project-source summary {
   cursor: pointer;
+  font-weight: 600;
 }
 
 .project-source-text {
@@ -395,6 +411,17 @@ watch(() => props.systemLogs.length, () => {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   margin: 8px 0 12px;
+}
+
+.scenario-retry {
+  font-size: 0.875rem;
+}
+
+.scenario-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 /* Step 01 Tags */

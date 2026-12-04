@@ -61,8 +61,10 @@
           :projectData="projectData"
           :ontologyProgress="ontologyProgress"
           :ontologyError="currentPhase <= 0 ? error : ''"
+          :pendingScenarioRequirement="pendingScenarioRequirement"
           :buildProgress="buildProgress"
           :buildError="currentPhase === 1 ? error : ''"
+          @retry-ontology="handleNewProject"
           @retry-build="startBuildGraph"
           :graphData="graphData"
           :systemLogs="systemLogs"
@@ -116,6 +118,11 @@ const currentPhase = ref(-1) // -1: Upload, 0: Ontology, 1: Build, 2: Complete
 const ontologyProgress = ref(null)
 const buildProgress = ref(null)
 const systemLogs = ref([])
+const pendingScenarioRequirement = computed(() => {
+  if (currentProjectId.value !== 'new') return ''
+  const pending = getPendingUpload()
+  return pending?.get('source_type') === 'prompt' ? pending.get('simulation_requirement') : ''
+})
 
 // Polling timers
 let pollTimer = null
@@ -199,6 +206,7 @@ const initProject = async () => {
 }
 
 const handleNewProject = async () => {
+  if (loading.value) return
   const formData = getPendingUpload()
   if (!formData) {
     error.value = t('step1.noPendingSource')
@@ -208,9 +216,13 @@ const handleNewProject = async () => {
   
   try {
     loading.value = true
+    error.value = ''
     currentPhase.value = 0
-    ontologyProgress.value = { message: t('step1.analyzingSource') }
-    addLog(t('step1.analyzingSource'))
+    const progressKey = formData.get('source_type') === 'prompt'
+      ? 'step1.generatingScenario'
+      : 'step1.analyzingSource'
+    ontologyProgress.value = { message: t(progressKey) }
+    addLog(t(progressKey))
     
     const res = await generateOntology(formData)
     if (res.success) {

@@ -15,6 +15,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from . import graph_bp
 from ..config import Config
 from ..services.ontology_generator import OntologyGenerator
+from ..services.scenario_generator import ScenarioGenerationError, generate_scenario
 from ..services.graph.client import GraphServiceClient, GraphServiceError
 from ..services.graph.lifecycle import (
     build_local_graph, is_local_graph, new_local_graph_id,
@@ -194,7 +195,7 @@ def get_project(project_id: str):
         }), 404
 
     data = {**project.to_dict(), "legacy_recovery": is_legacy_project(project)}
-    if project.source_type == "text":
+    if project.source_type in ("text", "prompt"):
         data["source_text"] = ProjectManager.get_extracted_text(project_id)
     return jsonify({"success": True, "data": data})
 
@@ -415,17 +416,17 @@ def _reset_project_impl(project_id: str):
 @graph_bp.route('/ontology/generate', methods=['POST'])
 def generate_ontology():
     """
-    接口1：分析上传文件或粘贴文本，生成本体定义
+    接口1：分析上传文件、粘贴文本或由模拟需求生成的场景，生成本体定义
     
     请求方式：multipart/form-data
     
     参数：
-        source_type: upload（默认）或 text
+        source_type: upload（默认）、text 或 prompt
         files: 上传的文件（PDF/MD/TXT），可多个（upload 模式）
         source_text: 粘贴的文本（text 模式）
         simulation_requirement: 模拟需求描述（必填）
         project_name: 项目名称（可选）
-        additional_context: 额外说明（可选）
+        additional_context: 额外说明（上传文件或粘贴文本时可选）
         
     返回：
         {
@@ -461,7 +462,7 @@ def generate_ontology():
                 "error": t('api.requireSimulationRequirement')
             }), 400
 
-        if source_type not in ('upload', 'text'):
+        if source_type not in ('upload', 'text', 'prompt'):
             return jsonify({
                 "success": False,
                 "error": t('api.invalidGraphSourceType')
@@ -475,6 +476,8 @@ def generate_ontology():
                     "success": False,
                     "error": t('api.requireSourceText')
                 }), 400
+        elif source_type == 'prompt':
+            source_text = generate_scenario(simulation_requirement)
         else:
             uploaded_files = request.files.getlist('files')
             if not uploaded_files or all(not f.filename for f in uploaded_files):
@@ -490,7 +493,7 @@ def generate_ontology():
         logger.info(f"创建项目: {project.project_id}")
         
         # 保存文件并提取文本
-        if source_type == 'text':
+        if source_type != 'upload':
             document_texts = [source_text]
             all_text = source_text
         else:
@@ -525,10 +528,12 @@ def generate_ontology():
         # 生成本体
         logger.info("调用 LLM 生成本体定义...")
         generator = OntologyGenerator()
+        hypothetical = source_type == "prompt"
         ontology = generator.generate(
             document_texts=document_texts,
             simulation_requirement=simulation_requirement,
-            additional_context=additional_context if additional_context else None
+            additional_context=None if hypothetical else (additional_context or None),
+            hypothetical=hypothetical,
         )
         
         # 保存本体到项目
@@ -555,10 +560,17 @@ def generate_ontology():
             "simulation_requirement": project.simulation_requirement,
             "source_type": project.source_type,
         }
-        if source_type == 'text':
+        if source_type != 'upload':
             data["source_text"] = source_text
         return jsonify({"success": True, "data": data})
 
+    except ScenarioGenerationError as error:
+        logger.warning("Scenario generation failed (%s)", type(error.__cause__ or error).__name__)
+        return jsonify({
+            "success": False,
+            "error": t('api.scenarioGenerationFailed'),
+            "code": "scenario_generation_failed",
+        }), 502
     except RequestEntityTooLarge:
         return jsonify({"success": False, "error": t('api.graphSourceTooLarge')}), 413
     except Exception as error:

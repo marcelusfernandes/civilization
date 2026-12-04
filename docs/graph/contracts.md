@@ -27,10 +27,16 @@ Send `POST /api/graph/ontology/generate` as multipart form data with a nonblank
 `simulation_requirement`. With `source_type=upload`, send the documents in
 repeated `files` parts. Requests without `source_type` default to upload.
 With `source_type=text`, send the nonblank passage in `source_text`. Only the
-selected source is used. The project keeps the text and requirement separately
-and uses the saved source to build the graph. `GET /api/graph/project/{project_id}`
-returns `source_type` and, for pasted-text projects, the saved `source_text`
-with line endings normalized to LF.
+selected source is used. With `source_type=prompt`, send the requirement alone.
+This mode makes one additional model call to generate a hypothetical scenario.
+If it fails or produces empty text, the endpoint returns HTTP 502 with code
+`scenario_generation_failed`, so the caller can retry with the same requirement.
+
+The project keeps its text and requirement separately. Builds and graph retries
+read the saved source. `GET /api/graph/project/{project_id}` returns `source_type`
+and the saved `source_text` for pasted and generated sources, with line endings
+normalized to LF. `source_type=prompt` identifies the saved text as generated
+assumptions.
 
 ## Legacy project files
 
