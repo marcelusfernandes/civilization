@@ -1,0 +1,37 @@
+{
+  "decider": {
+    "name": "Marcelus Fernandes",
+    "github": "marcelusfernandes"
+  },
+  "workers": {
+    "default": {
+      "github": "marcelusfernandes"
+    }
+  },
+  "merge": {
+    "default": "human",
+    "allow_issue_override": true
+  },
+  "base": "main",
+  "merge_methods": {
+    "merge": true,
+    "squash": true,
+    "rebase": true
+  },
+  "checks": {
+    "install": "npm ci && npm ci --prefix frontend && uv sync --project backend --python 3.11 --locked",
+    "test": "uv run --project backend --locked python -m pytest backend/tests tests -q",
+    "build": "npm run build"
+  },
+  "layers": {
+    "merge": false,
+    "review": false,
+    "qa": false,
+    "worktrees": false,
+    "decisions": false,
+    "templates": false,
+    "ci": false,
+    "githooks": false,
+    "docs": false
+  }
+}
