@@ -2,12 +2,14 @@
 
 import argparse
 import asyncio
-import json
+from contextvars import ContextVar
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 from time import monotonic, sleep
 import sys
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 ONTOLOGY = {
@@ -109,9 +111,28 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
     zep.get_zep_client = reject_zep
     zep._cached_zep_client = reject_zep
 
+    from app.services import oasis_profile_generator, simulation_config_generator
     from app.services.simulation_manager import SimulationManager
     from app.services.simulation_runner import SimulationRunner
     LLMClient.chat_json = lambda self, *args, **kwargs: deepcopy(ONTOLOGY)
+    def profile_fixture(_client, *, messages, **kwargs):
+        prompt = messages[-1]["content"]
+        with (state / "profile-prompts.jsonl").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(prompt) + "\n")
+        result = {"bio": "Synthetic profile bio", "persona": "Synthetic profile persona", "profession": "Researcher"}
+        choice = SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)), finish_reason="stop")
+        return SimpleNamespace(choices=[choice])
+
+    def config_fixture(self, prompt, _system_prompt):
+        if '"total_simulation_hours"' in prompt:
+            return {"total_simulation_hours": 36, "minutes_per_round": 60, "reasoning": "Synthetic schedule"}
+        if '"initial_posts"' in prompt:
+            return {"hot_topics": ["research"], "initial_posts": [], "reasoning": "Synthetic events"}
+        return {"agent_configs": []}
+
+    oasis_profile_generator.create_chat_completion = profile_fixture
+    simulation_config_generator.SimulationConfigGenerator._call_llm_with_retry = config_fixture
+    Config.OASIS_SIMULATION_DATA_DIR = str(state / "simulations")
     ProjectManager.PROJECTS_DIR = str(state / "projects")
     SimulationManager.SIMULATION_DATA_DIR = str(state / "simulations")
     SimulationRunner.RUN_STATE_DIR = str(state / "simulations")
@@ -138,7 +159,7 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
     from starlette.responses import JSONResponse
     from test_ingestion_neo4j import ExtractionClient, FixedEmbedder
 
-    from civilization_graph import ingestion
+    from civilization_graph import ingestion, reads
     from civilization_graph.runtime import GraphRuntime, create_graph
     from civilization_graph.server import create_app
     from civilization_graph.settings import Settings
@@ -156,9 +177,19 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
         "GRAPH_EMBEDDING_DIMENSIONS": "1024",
     })
 
+    scope = ContextVar("fixture_project_scope")
+
+    class ScopedExtractionClient(ExtractionClient):
+        async def _generate_response(self, messages, response_model, *args, **kwargs):
+            result = await super()._generate_response(messages, response_model, *args, **kwargs)
+            if response_model.__name__ == "ExtractedEdges":
+                for edge in result["edges"]:
+                    edge["fact"] += f" Project evidence {scope.get()}."
+            return result
+
     def factory(settings, resources):
         graph = create_graph(settings, resources)
-        graph.clients.llm_client = ExtractionClient()
+        graph.clients.llm_client = ScopedExtractionClient()
         graph.clients.embedder = FixedEmbedder()
         return graph
 
@@ -174,7 +205,20 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
             (state / "second-append-reached").touch()
             while pause.exists():
                 await asyncio.sleep(0.1)
-        return await original_append(project, payload)
+        token = scope.set(project.group_id)
+        try:
+            return await original_append(project, payload)
+        finally:
+            scope.reset(token)
+
+    original_search = reads.search_hybrid
+
+    async def controlled_search(project, payload):
+        fail_once = state / "fail-next-search"
+        if fail_once.exists():
+            fail_once.unlink()
+            raise TimeoutError("Synthetic search timeout")
+        return await original_search(project, payload)
 
     async def controlled_append_activity(project, payload):
         simulation_id = payload["simulation_id"]
@@ -196,6 +240,7 @@ def serve_graph(port: int, state: Path, bolt_uri: str, password_file: Path, toke
 
     ingestion.OPERATIONS["append"] = controlled_append
     ingestion.OPERATIONS["append_activity"] = controlled_append_activity
+    reads.OPERATIONS["search_hybrid"] = controlled_search
     runtime = GraphRuntime(settings, factory)
     app = create_app(settings, runtime)
 

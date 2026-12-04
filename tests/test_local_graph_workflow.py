@@ -222,7 +222,87 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert graph_data(south_graph) == south_data
     assert build(north)["reused"] is True
     assert backend.get("/api/graph/data/local_missing").status_code == 404
-    assert backend.post("/api/simulation/create", json={"project_id": north}).status_code == 409
+    assert backend.post("/api/simulation/create", json={
+        "project_id": north, "graph_id": south_graph,
+    }).status_code == 409
+    simulation = success(backend.post("/api/simulation/create", json={"project_id": north}))
+    simulation_id = simulation["simulation_id"]
+    assert simulation["graph_id"] == north_graph
+    path = f"/api/simulation/{simulation_id}"
+    entities_url = f"/api/simulation/entities/{north_graph}"
+    entities = success(backend.get(entities_url))
+    assert entities["total_count"] == entities["filtered_count"] == 2
+    assert set(entities["entity_types"]) == {"Person", "Organization"}
+    person = success(backend.get(entities_url + "/by-type/Person"))["entities"][0]
+    assert person["attributes"] == {"role": "mathematician"}
+    org = next(entity for entity in entities["entities"] if "Organization" in entity["labels"])
+    assert org["attributes"] == {"sector": "science"}
+    assert success(backend.get(entities_url + "/" + org["uuid"])) == org
+    assert {edge["direction"] for edge in org["related_edges"]} == {"incoming"}
+    assert {edge["direction"] for edge in person["related_edges"]} == {"outgoing"}
+    assert {edge["source_node_uuid"] for edge in org["related_edges"]} == {person["uuid"]}
+    assert {node["uuid"] for node in person["related_nodes"]} == {org["uuid"]}
+    assert backend.get(entities_url + "/" + south_data["nodes"][0]["uuid"]).status_code == 404
+    assert backend.get("/api/simulation/entities/local_missing").status_code == 404
+
+    def prepare(*entity_types):
+        return success(backend.post("/api/simulation/prepare", json={
+            "simulation_id": simulation_id, "entity_types": list(entity_types), "parallel_profile_count": 1,
+        }))
+
+    assert finish(prepare("MissingType")["task_id"], "failed")["error"]
+    # An unavailable enrichment service fails preparation rather than silently
+    # writing incomplete personas. Retrying the same simulation recovers.
+    (state / "fail-next-search").touch()
+    failed = finish(prepare("Person")["task_id"], "failed")
+    assert "Graph operation failed" in failed["error"]
+    pending = prepare("Person")
+    assert pending["expected_entities_count"] == 1
+    ready = finish(pending["task_id"])
+    assert ready["progress"] == 100
+    assert ready["result"]["status"] == "ready"
+    assert ready["result"]["entities_count"] == 1
+    assert success(backend.post("/api/simulation/prepare", json={
+        "simulation_id": simulation_id,
+    }))["already_prepared"] is True
+
+    for platform, field in (("twitter", "follower_count"), ("reddit", "karma")):
+        profiles = success(backend.get(path + "/profiles", params={"platform": platform}))
+        assert profiles["count"] == 1
+        profile = profiles["profiles"][0]
+        assert profile["name"] == person["name"]
+        if platform == "twitter":
+            assert profile["description"] == "Synthetic profile bio"
+            assert profile["user_char"] == "Synthetic profile bio Synthetic profile persona"
+        else:
+            assert profile["bio"] == "Synthetic profile bio"
+            assert profile["persona"] == "Synthetic profile persona"
+            assert field in profile
+        generated = success(backend.post("/api/simulation/generate-profiles", json={
+            "graph_id": north_graph, "entity_types": ["Person"], "platform": platform,
+        }))
+        assert generated["count"] == 1 and field in generated["profiles"][0]
+    config = success(backend.get(path + "/config"))
+    assert config["graph_id"] == north_graph
+    assert config["time_config"]["total_simulation_hours"] == 36
+    assert config["event_config"]["hot_topics"] == ["research"]
+    assert len(config["agent_configs"]) == 1
+    started = success(backend.post("/api/simulation/start", json={"simulation_id": simulation_id}))
+    assert started["graph_memory_update_enabled"] is False
+    wait_until(lambda: success(backend.get(path + "/run-status"))["runner_status"] == "completed")
+    closed = success(backend.post("/api/simulation/close-env", json={"simulation_id": simulation_id}))
+    assert closed["result"]["fixture_closed"] is True
+    assert sorted(episodes(north_graph), key=lambda row: row["uuid"]) == sorted(
+        recovered, key=lambda row: row["uuid"],
+    )
+
+    prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(prompts) == 3
+    north_evidence = north_data["edges"][0]["fact"]
+    south_evidence = south_data["edges"][0]["fact"]
+    assert north_evidence != south_evidence
+    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
+    assert all("mathematician" in prompt and org["name"] in prompt for prompt in prompts)
 
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 200
     assert backend.delete(f"/api/graph/delete/{north_graph}").status_code == 404
@@ -372,5 +452,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert report("sim_failed").status_code == 409
     assert backend.post(f"/api/graph/project/{south}/reset").status_code == 200
     assert episodes(south_graph) == []
-    assert activity(north_graph) == north_activity
+    assert sorted(activity(north_graph), key=lambda row: row["uuid"]) == sorted(
+        north_activity, key=lambda row: row["uuid"],
+    )
     assert not (state / "zep-attempts.txt").exists()

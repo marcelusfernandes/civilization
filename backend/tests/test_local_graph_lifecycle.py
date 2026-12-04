@@ -123,16 +123,10 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
     assert client.get(f"/api/graph/data/{conflicting_ref.graph_id}").status_code == 409
     assert client.get("/api/graph/data/unknown").status_code == 404
 
-    # A request that supplies a cloud ID cannot make a local project eligible.
+    # A request cannot attach a different project's graph to this simulation.
     assert client.post("/api/simulation/create", json={
         "project_id": local.project_id, "graph_id": project.graph_id,
     }).status_code == 409
-    for path in (
-        f"/api/simulation/entities/{local.graph_id}",
-        f"/api/simulation/entities/{local.graph_id}/entity-1",
-        f"/api/simulation/entities/{local.graph_id}/by-type/Person",
-    ):
-        assert client.get(path).status_code == 409
     assert client.post("/api/report/tools/statistics", json={"graph_id": local.graph_id}).status_code == 409
 
     # Exercise old/crafted simulation state and a configured cloud key too.
@@ -143,5 +137,4 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
             graph_id=local.graph_id, project_id=project.project_id,
         )),
     )
-    assert client.post("/api/simulation/prepare", json={"simulation_id": "sim-local"}).status_code == 409
     assert client.post("/api/simulation/start", json={"simulation_id": "sim-local"}).status_code == 409

@@ -37,9 +37,10 @@ manifest and resumes from its last committed episode. Retry with the original
 chunk settings. A force rebuild deletes the old graph and uses a fresh ID.
 
 All graph data stays in the project's Neo4j scope. Ontology generation and
-Graphiti extraction still call the configured model endpoints. Prepared local
-simulations can append activity to Graphiti. Reports for local graphs are
-unavailable during the report tool transition.
+Graphiti extraction still call the configured model endpoints. Local graphs
+support entity browsing and simulation preparation, including Twitter and
+Reddit profiles. Prepared local simulations can append activity to Graphiti.
+Reports for local graphs are unavailable during the report tool transition.
 Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
 Reset or deletion keeps a legacy reference if the necessary Cloud operation
 fails. The provider of a previously built project is retained after reset.

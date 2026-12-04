@@ -72,6 +72,10 @@ class ProjectGraphReads:
         """Return matching nodes and edges; as_of selects facts valid at that instant."""
         return self.client.read("search", {"query": query, "scope": scope, "limit": limit, "as_of": as_of})
 
+    def search_hybrid(self, query: str, *, scope: str = "both", limit: int = 20) -> dict:
+        """Return nodes and facts from Graphiti's text and vector search with RRF."""
+        return self.client.read("search_hybrid", {"query": query, "scope": scope, "limit": limit})
+
     def statistics(self) -> dict:
         """Return counts and type distributions alongside the application graph ID."""
         return dict(self.client.read("statistics", {}), graph_id=self.client.graph_id)
