@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from hashlib import sha256
+import logging
 
 from graphiti_core import Graphiti
 from graphiti_core.cross_encoder.client import CrossEncoderClient
@@ -24,15 +25,21 @@ class NativeDimensionEmbedder(OpenAIEmbedder):
     """Require the configured native dimensions on both graph reads and writes."""
 
     async def create(self, input_data):
-        return (await self._embed(input_data))[0]
+        return (await self._embed(input_data, expected_count=1))[0]
 
     async def create_batch(self, input_data_list):
         if not input_data_list:
             return []
-        return await self._embed(input_data_list)
+        return await self._embed(input_data_list, expected_count=len(input_data_list))
 
-    async def _embed(self, inputs):
+    async def _embed(self, inputs, expected_count: int):
         result = await self.client.embeddings.create(input=inputs, model=self.config.embedding_model)
+        indices = [item.index for item in result.data]
+        if (
+            len(indices) != expected_count or any(type(index) is not int for index in indices)
+            or sorted(indices) != list(range(expected_count))
+        ):
+            raise ValueError("Provider returned unexpected embedding indices")
         vectors = [item.embedding for item in sorted(result.data, key=lambda item: item.index)]
         if not vectors or any(len(vector) != self.config.embedding_dim for vector in vectors):
             raise ValueError("Provider returned unexpected embedding dimensions")
@@ -46,6 +53,10 @@ class StartupNeo4jDriver(Neo4jDriver):
         if delete_existing:
             raise ValueError("Graph service bootstrap cannot delete indexes")
         await self.execute_query("RETURN 1")
+        await self.execute_query(
+            "CREATE CONSTRAINT civilization_graph_group IF NOT EXISTS "
+            "FOR (g:CivilizationGraph) REQUIRE g.group_id IS UNIQUE"
+        )
         for index in get_range_indices(self.provider) + get_fulltext_indices(self.provider):
             await self._execute_index_query(index)
 
@@ -72,6 +83,13 @@ def valid_project_id(project_id: object) -> bool:
 
 
 def create_graph(settings: Settings, resources: AsyncExitStack) -> Graphiti:
+    from .episode_writer import IngestionGraphiti
+
+    # Upstream log records can include request content and provider errors.
+    # The service boundary records only the exception class.
+    for namespace in ("graphiti_core", "neo4j", "openai", "httpx", "httpcore"):
+        logging.getLogger(namespace).setLevel(logging.CRITICAL + 1)
+
     generation = AsyncOpenAI(
         base_url=settings.generation.url, api_key=settings.generation.key,
         timeout=settings.operation_timeout, max_retries=0,
@@ -86,7 +104,7 @@ def create_graph(settings: Settings, resources: AsyncExitStack) -> Graphiti:
     database = settings.database
     driver = StartupNeo4jDriver(database.uri, database.user, database.password, database.database)
     resources.push_async_callback(driver.close)
-    return Graphiti(
+    return IngestionGraphiti(
         graph_driver=driver,
         llm_client=OpenAIGenericClient(
             config=LLMConfig(model=settings.generation.model, small_model=settings.generation.model),
