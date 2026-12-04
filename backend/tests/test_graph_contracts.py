@@ -1,4 +1,6 @@
 import json
+from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,10 +9,12 @@ from flask import Flask
 
 from app.api import graph as graph_api
 from app.models.project import ProjectManager, ProjectStatus
-from app.services.graph_builder import GraphBuilderService
+from app.services.graph.entity_reader import GraphEntityReader
+from app.services.graph.lifecycle import build_local_graph
+from app.services.graph.reads import ProjectGraphReads
+from app.services import graphiti_report_tools
+from app.services.graphiti_report_tools import GraphitiReportTools
 from app.services.text_processor import TextProcessor
-from app.services.zep_entity_reader import ZepEntityReader
-from app.services.zep_tools import ZepToolsService
 
 
 @pytest.fixture
@@ -19,28 +23,31 @@ def contract():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _raw_pages(graphs, field):
-    def fetch(graph_id, *, limit, cursor=None):
-        rows = graphs[graph_id][field]
-        # Introduce a short first page so completeness depends on the cursor.
-        if cursor is None:
-            page = rows[:1]
-            headers = {"Zep-Next-Cursor": "second-page"} if len(rows) > 1 else {}
-        else:
-            assert cursor == "second-page"
-            page = rows[1:]
-            headers = {}
-        return SimpleNamespace(
-            data=[
-                SimpleNamespace(**row, uuid_=row["uuid"])
-                for row in page
-            ],
-            headers=headers,
-        )
+class FixtureGraph:
+    def __init__(self, graph_id, data):
+        self.graph_id = graph_id
+        self.data = data
+        self.writes = []
 
-    return SimpleNamespace(
-        with_raw_response=SimpleNamespace(get_by_graph_id=fetch)
-    )
+    def ingest(self, operation, payload):
+        self.writes.append((operation, payload))
+        if operation == "initialize":
+            return {"ingestion_id": "manifest", "completed_count": 0}
+        assert operation == "append"
+        return {"completed_count": payload["index"] + 1}
+
+    def read(self, operation, payload):
+        if operation == "list_nodes":
+            key, rows = "nodes", self.data["nodes"]
+        else:
+            assert operation == "list_edges"
+            key = "edges"
+            rows = [dict(row, source_node_name=None, target_node_name=None) for row in self.data[key]]
+        # A short first page must not hide any later rows.
+        if payload["cursor"] is None:
+            return {key: rows[:1], "next_cursor": "second-page" if len(rows) > 1 else None}
+        assert payload["cursor"] == "second-page"
+        return {key: rows[1:], "next_cursor": None}
 
 
 @pytest.fixture
@@ -66,24 +73,12 @@ def graph_services(contract):
         },
         contract["empty_graph"]["graph_id"]: contract["empty_graph"],
     }
-    client = SimpleNamespace(
-        graph=SimpleNamespace(
-            node=_raw_pages(graphs, "nodes"),
-            edge=_raw_pages(graphs, "edges"),
-        )
-    )
-    builder = object.__new__(GraphBuilderService)
-    reader = object.__new__(ZepEntityReader)
-    tools = object.__new__(ZepToolsService)
-    builder.client = reader.client = tools.client = client
-    return builder, reader, tools
+    return {graph_id: FixtureGraph(graph_id, data) for graph_id, data in graphs.items()}
 
 
 @pytest.fixture
 def graph_http(monkeypatch, tmp_path):
     monkeypatch.setattr(ProjectManager, "PROJECTS_DIR", str(tmp_path))
-    # Satisfy the legacy route guard. Each test replaces the provider boundary.
-    monkeypatch.setattr(graph_api.Config, "ZEP_API_KEY", "fixture-key")
     app = Flask(__name__)
     app.register_blueprint(graph_api.graph_bp, url_prefix="/api/graph")
     return app.test_client()
@@ -104,67 +99,48 @@ def test_document_chunks_and_ingestion_identity(contract):
     assert second_chunks[0] == chunks[0]
     assert second_chunks != chunks
 
-    operation_id = GraphBuilderService.build_operation_id(first["graph_id"], chunks)
-    assert operation_id == GraphBuilderService.build_operation_id(first["graph_id"], list(chunks))
-    assert operation_id != GraphBuilderService.build_operation_id(second["graph_id"], chunks)
-    assert operation_id != GraphBuilderService.build_operation_id(first["graph_id"], chunks[::-1])
 
-
-def test_ontology_and_ordered_chunks_reach_the_graph(contract):
-    ontology_calls = []
-    submissions = []
-
-    def add_items(*, items, **kwargs):
-        submissions.extend((item.graph_id, item.data) for item in items)
-        return [
-            SimpleNamespace(episode_uuid=f"chunk-{index}")
-            for index, _ in enumerate(items)
-        ]
-
-    builder = object.__new__(GraphBuilderService)
-    builder.client = SimpleNamespace(
-        graph=SimpleNamespace(set_ontology=lambda **schema: ontology_calls.append(schema)),
-        batch=SimpleNamespace(
-            create=lambda **kwargs: SimpleNamespace(batch_id="fixture-batch"),
-            add=add_items,
-            process=lambda **kwargs: SimpleNamespace(status="queued"),
-        ),
+def test_ontology_and_ordered_chunks_reach_the_graph(contract, graph_services):
+    graph_id = contract["graph"]["graph_id"]
+    client = graph_services[graph_id]
+    chunks = contract["document"]["chunks"]
+    progress = []
+    result = build_local_graph(
+        client, contract["ontology"], chunks, project_id=contract["projects"][0]["project_id"],
+        on_progress=lambda *args: progress.append(args),
     )
 
-    graph_id = contract["graph"]["graph_id"]
-    chunks = contract["document"]["chunks"]
-    builder.set_ontology(graph_id, contract["ontology"])
-    submission = builder.add_text_batches(graph_id, chunks)
-
-    [schema] = ontology_calls
-    assert schema["graph_ids"] == [graph_id]
-    assert {
-        name: set(model.model_fields) for name, model in schema["entities"].items()
-    } == {"Person": {"role"}, "Organization": {"sector"}}
-    edge_model, endpoints = schema["edges"]["WORKS_AT"]
-    assert set(edge_model.model_fields) == {"basis"}
-    assert [(pair.source, pair.target) for pair in endpoints] == [("Person", "Organization")]
-    assert submissions == [(graph_id, chunk) for chunk in chunks]
-    assert submission.item_count == len(chunks)
+    (operation, manifest), *appends = client.writes
+    assert operation == "initialize"
+    assert manifest["ontology"] == contract["ontology"]
+    assert manifest["source_description"] == "Civilization project proj-lumen"
+    assert manifest["chunk_digests"] == [sha256(chunk.encode()).hexdigest() for chunk in chunks]
+    assert appends == [
+        ("append", {"ingestion_id": "manifest", "index": index, "text": chunk})
+        for index, chunk in enumerate(chunks)
+    ]
+    assert progress == [(0, 2), (1, 2), (2, 2)]
+    assert result == contract["graph"]
 
 
 def test_graph_api_preserves_all_pages_and_an_empty_graph(
-    contract, graph_services, graph_http, monkeypatch
+    contract, graph_services, graph_http, monkeypatch, tmp_path
 ):
-    builder, _, _ = graph_services
-    monkeypatch.setattr(graph_api, "GraphBuilderService", lambda **kwargs: builder)
+    monkeypatch.setattr(graph_api, "_local_graph_client", graph_services.__getitem__)
 
-    for expected in (contract["graph"], contract["empty_graph"]):
+    for index, expected in enumerate((contract["graph"], contract["empty_graph"])):
+        _write_project(tmp_path, dict(
+            contract["prior_project"], project_id=f"proj-contract-{index}", graph_id=expected["graph_id"],
+        ))
         response = graph_http.get(f'/api/graph/data/{expected["graph_id"]}')
         assert response.status_code == 200
         assert response.get_json() == {"success": True, "data": expected}
 
 
 def test_similar_projects_keep_separate_graph_ids_and_records(contract, graph_services):
-    builder, _, _ = graph_services
     first, second = contract["projects"]
-    first_graph = builder.get_graph_data(first["graph_id"])
-    second_graph = builder.get_graph_data(second["graph_id"])
+    first_graph = ProjectGraphReads(graph_services[first["graph_id"]]).graph_data()
+    second_graph = ProjectGraphReads(graph_services[second["graph_id"]]).graph_data()
 
     assert first_graph["graph_id"] == first["graph_id"]
     assert second_graph["graph_id"] == second["graph_id"]
@@ -178,8 +154,8 @@ def test_similar_projects_keep_separate_graph_ids_and_records(contract, graph_se
 def test_simulation_gets_custom_types_attributes_and_both_edge_directions(
     contract, graph_services
 ):
-    _, reader, _ = graph_services
     graph_id = contract["graph"]["graph_id"]
+    reader = GraphEntityReader(ProjectGraphReads(graph_services[graph_id]))
     types = [entity["name"] for entity in contract["ontology"]["entity_types"]]
     result = reader.filter_defined_entities(graph_id, types).to_dict()
     assert set(result["entity_types"]) == set(types)
@@ -219,9 +195,13 @@ def test_simulation_gets_custom_types_attributes_and_both_edge_directions(
     assert limited["entities"] == [dict(mira, related_edges=[], related_nodes=[])]
 
 
-def test_report_evidence_keeps_fact_identity_and_temporal_state(contract, graph_services):
-    _, _, tools = graph_services
+def test_report_evidence_keeps_fact_identity_and_temporal_state(contract, graph_services, monkeypatch):
+    monkeypatch.setattr(graphiti_report_tools, "datetime", SimpleNamespace(
+        fromisoformat=datetime.fromisoformat,
+        now=lambda tz: datetime(2027, 1, 1, tzinfo=timezone.utc),
+    ))
     graph = contract["graph"]
+    tools = GraphitiReportTools(ProjectGraphReads(graph_services[graph["graph_id"]]))
     first, second = tools.get_all_edges(graph["graph_id"])
     fields = (
         "uuid", "name", "fact", "source_node_uuid", "target_node_uuid",
@@ -232,6 +212,8 @@ def test_report_evidence_keeps_fact_identity_and_temporal_state(contract, graph_
             **{field: expected[field] for field in fields},
             "source_node_name": None,
             "target_node_name": None,
+            **{field: expected[field] for field in ("attributes", "episodes", "fact_type")},
+            "evidence_status": "invalidated" if evidence is first else "current",
         }
     assert first.is_invalid and first.is_expired
     assert not second.is_invalid and not second.is_expired
@@ -263,31 +245,21 @@ def test_prior_project_file_keeps_identity_and_default_values(
     assert saved["zep_batch_operation_id"] is None
 
 
-def test_interrupted_build_remains_addressable_and_reports_recovery(
+def test_interrupted_legacy_build_rejects_replay_and_preserves_metadata(
     contract, graph_http, tmp_path, monkeypatch
 ):
     interrupted = contract["interrupted_project"]
     _write_project(tmp_path, interrupted)
-    monkeypatch.setattr(
-        graph_api,
-        "TaskManager",
-        lambda: SimpleNamespace(get_task=lambda _task_id: None),
-    )
 
-    def unexpected_builder(**kwargs):
-        pytest.fail("An interrupted build without a checkpoint must not start ingestion")
+    def unexpected_graph_client(graph_id):
+        pytest.fail("A legacy graph must be recovered explicitly")
 
-    monkeypatch.setattr(graph_api, "GraphBuilderService", unexpected_builder)
-    response = graph_http.post(
-        "/api/graph/build", json={"project_id": interrupted["project_id"]}
-    )
+    monkeypatch.setattr(graph_api, "_local_graph_client", unexpected_graph_client)
+    response = graph_http.post("/api/graph/build", json={"project_id": interrupted["project_id"]})
     assert response.status_code == 409
-    body = response.get_json()
-    assert body["success"] is False
-    assert body["recoverable"] is True
-    assert body["task_id"] == interrupted["graph_build_task_id"]
+    assert response.get_json()["code"] == "legacy_recovery_required"
 
     saved = ProjectManager.get_project(interrupted["project_id"])
-    assert saved.status == ProjectStatus.FAILED
+    assert saved.status == ProjectStatus.GRAPH_BUILDING
     assert saved.graph_id == interrupted["graph_id"]
-    assert saved.error == body["error"]
+    assert saved.graph_build_task_id == interrupted["graph_build_task_id"]

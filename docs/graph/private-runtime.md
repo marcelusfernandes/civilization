@@ -1,6 +1,8 @@
 # Private Graphiti runtime
 
-Set `GRAPH_PROVIDER=graphiti` to build and inspect new Civilization graphs without Zep credentials. The private runtime owns Graphiti 0.32.1 and Neo4j driver 5.28.4 in the separate `graph-service/uv.lock`. The OASIS backend keeps its existing Python environment.
+Civilization uses the private Graphiti runtime for new projects. The runtime
+owns Graphiti 0.32.1 and Neo4j driver 5.28.4 in `graph-service/uv.lock`. The
+OASIS backend keeps its separate Python environment.
 
 Use the [legacy project recovery page](legacy-recovery.md) to inspect saved
 reports and create a new local copy from retained source.
@@ -16,11 +18,16 @@ python -c 'from pathlib import Path; from secrets import token_hex; Path(".neo4j
 Copy the graph generation and embedding examples from `.env.example` into a separate `.graph-service.env` at the repository root. Set each provider URL, key and model for your OpenAI-compatible endpoint. Generation expects structured JSON schema output. The embedding configuration must match the provider's native vector dimension on every response, and all callers sharing graph data must use the same embedding model and dimensions. Re-embed existing data before changing either setting. Default Graphiti search uses reciprocal rank fusion and needs no model-based ranker.
 
 ```sh
-docker compose --profile graph-runtime up --build -d --wait graph-service
+docker compose up --build -d --wait graph-service
 docker compose ps graph-service neo4j
 ```
 
-The service has no host port in Compose. It shares the default application network with Flask and reaches Neo4j on the graph network. To run the application in Compose, set `GRAPH_PROVIDER=graphiti` and `GRAPH_SERVICE_URL=http://graph-service:8000` in the application's `.env`. Copy the value of `.graph-service-token` into `GRAPH_SERVICE_TOKEN` and configure the app's ontology model through the existing `LLM_*` variables. Remove the example `ZEP_API_KEY` setting for a graph-only environment. Run `docker compose --profile graph-runtime up --build -d --wait` to start the application and both graph services. To stop the runtime and keep the local database volume, run `docker compose --profile graph-runtime stop graph-service neo4j`.
+The graph service shares the application network with Flask and a separate
+network with Neo4j. Its port stays inside Compose. Compose supplies the
+private URL and mounts the same bearer-token file into both containers.
+Set the app's ontology model through the existing `LLM_*` variables in
+`.env`. Run `docker compose up --build -d --wait` to start the application,
+the private graph service and Neo4j.
 
 For native development, start Neo4j as documented, set the generation and embedding settings in the shell, and set `GRAPH_NEO4J_URI=bolt://127.0.0.1:7687`, `GRAPH_NEO4J_PASSWORD_FILE` and `GRAPH_SERVICE_TOKEN_FILE` to the absolute paths of the two secret files. From the repository root, run:
 
@@ -29,7 +36,7 @@ uv sync --project graph-service --python 3.11 --locked
 uv run --locked --directory graph-service python -m civilization_graph
 ```
 
-Set `GRAPH_PROVIDER=graphiti` and `GRAPH_SERVICE_URL=http://127.0.0.1:8000` for the Flask process. Set `GRAPH_SERVICE_TOKEN_FILE` to the token's absolute file path or set `GRAPH_SERVICE_TOKEN` to its value. Start Flask and Vite with `npm run dev` after installing the app dependencies. The service binds IPv4 loopback by default. Only the Compose container entrypoint binds all interfaces. Use a single graph service process per database and do not publish its port. Readiness waits for the driver's index bootstrap and checks Neo4j connectivity. It doesn't probe the model endpoints or spend model credits.
+The Flask process defaults to `http://127.0.0.1:8000`. Set `GRAPH_SERVICE_URL` if the native graph service listens on another port. Set `GRAPH_SERVICE_TOKEN_FILE` to the token's absolute file path or set `GRAPH_SERVICE_TOKEN` to its value. Start Flask and Vite with `npm run dev` after installing the app dependencies. The service binds IPv4 loopback by default. Only the Compose container entrypoint binds all interfaces. Use a single graph service process per database and do not publish its port. Readiness waits for the driver's index bootstrap and checks Neo4j connectivity. It doesn't probe the model endpoints or spend model credits.
 
 ## Project behavior
 
@@ -48,9 +55,8 @@ project graph. Reports require a completed or stopped run with settled graph
 memory. Graph facts keep their episode references and business validity dates.
 Panorama search labels invalidated and expired facts separately. Interviews use
 the selected simulation's live OASIS environment.
-Existing Zep references continue to require `ZEP_API_KEY` for graph operations.
-Reset or deletion keeps a legacy reference if the necessary Cloud operation
-fails. The provider of a previously built project is retained after reset.
+Projects with legacy Zep graph references open the recovery page. Use it to
+read saved reports and stage a separate local project from retained source.
 
 The inspector uses `GET /api/graph/data/{graph_id}`. Reset through
 `POST /api/graph/project/{project_id}/reset` to retain the upload and
@@ -125,9 +131,7 @@ before the Compose command.
    `fail-next-append` before starting a fresh project to exercise **Retry graph build**.
    The fixture consumes the file on one request.
 5. Use the graph delete or project reset endpoint against one project and
-   reopen the other. Its graph remains available. The file
-   `.graph-fixture/zep-attempts.txt` is created only if the Flask fixture
-   attempts to create a Zep client.
+   reopen the other. Its graph remains available.
 
 For the automated upload, interrupted-build recovery, restart, reset and
 isolation check, set these environment variables to your disposable database

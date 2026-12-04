@@ -6,25 +6,17 @@ import pytest
 
 from app import create_app
 from app.api import graph as graph_api, simulation as simulation_api
-from app.config import Config
 from app.models.project import ProjectManager, ProjectStatus
 from app.services.graph.lifecycle import new_local_graph_id
 from app.services.simulation_runner import RunnerStatus
-from app.utils.zep_lifecycle import register_graph_reader, unregister_graph_reader
+from app.utils.graph_lifecycle import register_graph_reader, unregister_graph_reader
 
 
 @pytest.fixture
 def local_app(tmp_path, monkeypatch):
     monkeypatch.setattr(ProjectManager, "PROJECTS_DIR", str(tmp_path / "projects"))
-    monkeypatch.setattr(Config, "ZEP_API_KEY", None)
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError("The local lifecycle must not call Zep")
-
-    monkeypatch.setattr(graph_api, "GraphBuilderService", unexpected)
-    monkeypatch.setattr(simulation_api, "ZepEntityReader", unexpected)
     app = create_app()
-    app.config.update(TESTING=True, GRAPH_PROVIDER="graphiti")
+    app.config.update(TESTING=True)
     return app
 
 
@@ -103,10 +95,10 @@ def test_local_inspector_lease_and_active_consumers_block_mutation(local_app, mo
     assert calls == [graph_id]
 
 
-def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_app, monkeypatch):
+def test_graph_runtime_preserves_legacy_references_and_guards_routes(local_app, monkeypatch):
     project = saved_graph(None, "civilization_legacy")
     local = saved_graph("graphiti", new_local_graph_id())
-    conflicting_ref = saved_graph(None, new_local_graph_id())
+    conflicting_ref = saved_graph("unexpected", new_local_graph_id())
     client = local_app.test_client()
     project_url = f"/api/graph/project/{project.project_id}"
 
@@ -115,9 +107,9 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
         client.delete(project_url),
         client.delete(f"/api/graph/delete/{project.graph_id}"),
     ):
-        assert request.status_code == 503
-        assert request.json["code"] == "legacy_graph_requires_zep"
-    assert client.get(f"/api/graph/data/{project.graph_id}").status_code == 500
+        assert request.status_code == 409
+        assert request.json["code"] == "legacy_recovery_required"
+    assert client.get(f"/api/graph/data/{project.graph_id}").status_code == 409
     assert ProjectManager.get_project(project.project_id).graph_id == project.graph_id
     assert client.delete(f"/api/graph/delete/{conflicting_ref.graph_id}").status_code == 409
     assert client.get(f"/api/graph/data/{conflicting_ref.graph_id}").status_code == 409
@@ -132,8 +124,7 @@ def test_local_mode_keeps_legacy_graph_references_and_guards_cloud_routes(local_
     assert client.post(statistics, json={"graph_id": conflicting_ref.graph_id}).status_code == 409
     assert client.post(statistics, json={"graph_id": "local_missing"}).status_code == 404
 
-    # Exercise old/crafted simulation state and a configured cloud key too.
-    monkeypatch.setattr(Config, "ZEP_API_KEY", "synthetic")
+    # Exercise old or crafted simulation state as well.
     monkeypatch.setattr(
         simulation_api, "SimulationManager",
         lambda: SimpleNamespace(get_simulation=lambda _: SimpleNamespace(

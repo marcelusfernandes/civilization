@@ -25,14 +25,10 @@ import psutil
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
-from ..utils.zep import (
-    ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
-    ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
-)
 from .graph.client import ProjectGraphClient
 from .graph.lifecycle import is_local_graph
 from .local_graph_memory_updater import LocalGraphMemoryIncomplete, LocalGraphMemoryUpdater
-from .zep_graph_memory_updater import ZepGraphMemoryManager
+from .graph_memory_manager import GraphMemoryManager
 from .simulation_ipc import SimulationIPCClient, CommandType, IPCResponse
 
 logger = get_logger('civilization.simulation_runner')
@@ -289,7 +285,7 @@ class SimulationRunner:
             manager._save_simulation_state(simulation)
         except Exception as sync_error:
             # state.json is a secondary projection. Never let a projection
-            # failure skip the authoritative run-state finalization or Zep
+            # failure skip the authoritative run-state finalization or graph
             # ingestion drain.
             logger.error(
                 "同步模拟状态失败: simulation_id=%s, status=%s, error=%s",
@@ -422,7 +418,7 @@ class SimulationRunner:
         simulation_id: str,
         platform: str = "parallel",  # twitter / reddit / parallel
         max_rounds: int = None,  # 最大模拟轮数（可选，用于截断过长的模拟）
-        enable_graph_memory_update: bool = False,  # 是否将活动更新到Zep图谱
+        enable_graph_memory_update: bool = False,  # 是否将活动更新到图谱
         graph_id: str = None,
         *,
         local_client: ProjectGraphClient | None = None,
@@ -434,16 +430,14 @@ class SimulationRunner:
             simulation_id: 模拟ID
             platform: 运行平台 (twitter/reddit/parallel)
             max_rounds: 最大模拟轮数（可选，用于截断过长的模拟）
-            enable_graph_memory_update: 是否将Agent活动动态更新到Zep图谱
-            graph_id: Zep图谱ID（启用图谱更新时必需）
+            enable_graph_memory_update: 是否将Agent活动动态更新到图谱
+            graph_id: 图谱ID（启用图谱更新时必需）
             
         Returns:
             SimulationRunState
         """
         local_graph = is_local_graph(graph_id)
-        if enable_graph_memory_update and (
-            not graph_id or (local_graph and local_client is None)
-        ):
+        if enable_graph_memory_update and (not local_graph or local_client is None):
             raise ValueError("Graph memory requires a configured graph client")
 
         # 加载模拟配置
@@ -493,7 +487,7 @@ class SimulationRunner:
             }
             if (
                 existing and existing.runner_status in active_statuses
-            ) or simulation_id in cls._processes or ZepGraphMemoryManager.get_updater(simulation_id) is not None:
+            ) or simulation_id in cls._processes or GraphMemoryManager.get_updater(simulation_id) is not None:
                 raise ValueError(f"模拟已在运行或结束处理中: {simulation_id}")
             if local_graph and cls._orphaned_local_process(existing) is not None:
                 raise SimulationStopPending("Close the previous simulation environment before starting again")
@@ -507,12 +501,9 @@ class SimulationRunner:
         # 如果启用图谱记忆更新，创建更新器
         if enable_graph_memory_update:
             try:
-                if local_client is not None:
-                    ZepGraphMemoryManager.create_updater(
-                        simulation_id, graph_id, local_client=local_client,
-                    )
-                else:
-                    ZepGraphMemoryManager.create_updater(simulation_id, graph_id)
+                GraphMemoryManager.create_updater(
+                    simulation_id, graph_id, local_client=local_client,
+                )
                 cls._graph_memory_enabled[simulation_id] = True
                 logger.info(f"已启用图谱记忆更新: simulation_id={simulation_id}, graph_id={graph_id}")
             except Exception as e:
@@ -554,7 +545,7 @@ class SimulationRunner:
             cleanup_error = None
             if cls._graph_memory_enabled.get(simulation_id, False):
                 try:
-                    ZepGraphMemoryManager.stop_updater(simulation_id)
+                    GraphMemoryManager.stop_updater(simulation_id)
                     cls._graph_memory_enabled.pop(simulation_id, None)
                     state.graph_memory_incomplete = False
                 except Exception as error:
@@ -564,7 +555,7 @@ class SimulationRunner:
             state.reddit_running = False
             state.error = f"脚本不存在: {script_path}"
             if cleanup_error is not None:
-                state.error += f"; Zep图谱写入清理失败: {cleanup_error}"
+                state.error += f"; 图谱写入清理失败: {cleanup_error}"
             with cls._finalization_lock(simulation_id):
                 cls._save_run_state(state)
                 cls._sync_simulation_status(
@@ -692,11 +683,11 @@ class SimulationRunner:
                     cleanup_errors.append(f"日志关闭失败: {error}")
             if cls._graph_memory_enabled.get(simulation_id, False):
                 try:
-                    ZepGraphMemoryManager.stop_updater(simulation_id)
+                    GraphMemoryManager.stop_updater(simulation_id)
                     cls._graph_memory_enabled.pop(simulation_id, None)
                     state.graph_memory_incomplete = False
                 except Exception as error:
-                    cleanup_errors.append(f"Zep图谱写入清理失败: {error}")
+                    cleanup_errors.append(f"图谱写入清理失败: {error}")
             state.runner_status = RunnerStatus.FAILED
             state.twitter_running = False
             state.reddit_running = False
@@ -835,7 +826,7 @@ class SimulationRunner:
                             RunnerStatus.STOPPING,
                         )
                         try:
-                            ZepGraphMemoryManager.stop_updater(simulation_id)
+                            GraphMemoryManager.stop_updater(simulation_id)
                             cls._graph_memory_enabled.pop(simulation_id, None)
                             state.graph_memory_incomplete = bool(
                                 state.local_graph_id and desired_status == RunnerStatus.FAILED
@@ -923,9 +914,8 @@ class SimulationRunner:
         graph_memory_enabled = cls._graph_memory_enabled.get(state.simulation_id, False)
         graph_updater = None
         if graph_memory_enabled:
-            graph_updater = ZepGraphMemoryManager.get_updater(state.simulation_id)
+            graph_updater = GraphMemoryManager.get_updater(state.simulation_id)
         
-        local_updater = isinstance(graph_updater, LocalGraphMemoryUpdater)
         try:
             with open(log_path, 'rb') as f:
                 f.seek(position)
@@ -934,7 +924,7 @@ class SimulationRunner:
                     line = f.readline()
                     if not line:
                         return activity_position
-                    if local_updater and not line.endswith(b"\n"):
+                    if graph_updater and not line.endswith(b"\n"):
                         if final:
                             graph_updater.mark_log_failure()
                         return activity_position
@@ -966,7 +956,7 @@ class SimulationRunner:
                                         # Platform completion is only an input
                                         # signal. The monitor publishes the
                                         # terminal status after the process has
-                                        # exited and Zep ingestion has drained.
+                                        # exited and graph ingestion has drained.
                                         logger.info(
                                             f"所有平台已结束，等待进程与图谱写入完成: "
                                             f"{state.simulation_id}"
@@ -1012,18 +1002,16 @@ class SimulationRunner:
                             if action.round_num and action.round_num > state.current_round:
                                 state.current_round = action.round_num
                             
-                            if local_updater:
+                            if graph_updater:
                                 graph_updater.add_activity_from_dict(
                                     action_data, platform, position=activity_position,
                                 )
-                            elif graph_updater:
-                                graph_updater.add_activity_from_dict(action_data, platform)
 
                         except (UnicodeError, json.JSONDecodeError):
-                            if local_updater:
+                            if graph_updater:
                                 graph_updater.mark_log_failure()
         except Exception as e:
-            if local_updater:
+            if graph_updater:
                 if isinstance(e, FileNotFoundError) and not position:
                     return position
                 graph_updater.mark_log_failure()
@@ -1145,7 +1133,7 @@ class SimulationRunner:
             if state.graph_memory_incomplete and state.runner_status == RunnerStatus.FAILED:
                 raise LocalGraphMemoryIncomplete("previous run did not finish writing")
 
-            pending_updater = ZepGraphMemoryManager.get_updater(simulation_id)
+            pending_updater = GraphMemoryManager.get_updater(simulation_id)
             retrying_finalization = (
                 pending_updater is not None
                 and state.runner_status in {
@@ -1200,9 +1188,7 @@ class SimulationRunner:
         ):
             wait_timeout = max(
                 30.0,
-                ZEP_INGESTION_WAIT_TIMEOUT_SECONDS
-                + ZEP_HTTP_REQUEST_TIMEOUT_SECONDS
-                + 5,
+                LocalGraphMemoryUpdater.DRAIN_TIMEOUT + 5,
             )
             monitor.join(timeout=wait_timeout)
             if monitor.is_alive():
@@ -1220,7 +1206,7 @@ class SimulationRunner:
                 state = cls.get_run_state(simulation_id) or state
                 if cls._graph_memory_enabled.get(simulation_id, False):
                     try:
-                        ZepGraphMemoryManager.stop_updater(simulation_id)
+                        GraphMemoryManager.stop_updater(simulation_id)
                         cls._graph_memory_enabled.pop(simulation_id, None)
                     except Exception as error:
                         state.runner_status = RunnerStatus.FAILED
@@ -1653,7 +1639,7 @@ class SimulationRunner:
             return
         cls._cleanup_done = True
 
-        updater_ids = set(ZepGraphMemoryManager.get_simulation_ids())
+        updater_ids = set(GraphMemoryManager.get_simulation_ids())
         simulation_ids = sorted(
             set(cls._processes)
             | set(cls._graph_memory_enabled)
@@ -1667,12 +1653,12 @@ class SimulationRunner:
 
         # Each simulation follows the normal stop/finalization path: terminate
         # its producer, let the monitor consume the final action-log tail, and
-        # only then drain Zep. This avoids dropping actions emitted during
+        # only then drain graph writes. This avoids dropping actions emitted during
         # SIGTERM handling.
         for simulation_id in simulation_ids:
             try:
                 state = cls.get_run_state(simulation_id)
-                updater = ZepGraphMemoryManager.get_updater(simulation_id)
+                updater = GraphMemoryManager.get_updater(simulation_id)
                 process = cls._processes.get(simulation_id)
 
                 if state is None:
@@ -1681,7 +1667,7 @@ class SimulationRunner:
                     if process is not None and process.poll() is None:
                         cls._terminate_process(process, simulation_id, timeout=5)
                     if updater is not None:
-                        ZepGraphMemoryManager.stop_updater(simulation_id)
+                        GraphMemoryManager.stop_updater(simulation_id)
                     continue
 
                 if updater is not None:

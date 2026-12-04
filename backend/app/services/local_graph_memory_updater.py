@@ -2,10 +2,11 @@
 
 from datetime import datetime, timezone
 from queue import Empty, Full, Queue
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from uuid import UUID, uuid4, uuid5
 
 from .graph.client import GraphServiceError, ProjectGraphClient
+from .graph_activity import AgentActivity
 
 
 class LocalGraphMemoryIncomplete(RuntimeError):
@@ -32,6 +33,7 @@ class LocalGraphMemoryUpdater:
         self._simulation_id = simulation_id
         self._run_id = uuid4()
         self._queue = Queue(maxsize=self.QUEUE_SIZE)
+        self._enqueue_lock = Lock()
         self._closed = Event()
         self._aborted = Event()
         self._worker_thread = Thread(target=self._write_activities, daemon=True)
@@ -50,8 +52,6 @@ class LocalGraphMemoryUpdater:
         self._producer_error = "invalid or unreadable activity log"
 
     def add_activity_from_dict(self, data: dict, platform: str, *, position: int):
-        from .zep_graph_memory_updater import AgentActivity
-
         if data.get("success") is False or data.get("action_type") == "DO_NOTHING":
             return
         if self._worker_error or self._producer_error:
@@ -79,17 +79,20 @@ class LocalGraphMemoryUpdater:
             self._producer_error = "invalid activity log entry"
             return
 
-        try:
-            self._queue.put({
-                "activity_id": uuid5(self._run_id, f"{platform}:{position}").hex,
-                "platform": platform,
-                "simulation_id": self._simulation_id,
-                "run_id": self._run_id.hex,
-                "text": text,
-                "reference_time": timestamp.isoformat(),
-            }, timeout=2)
-        except Full:
-            self._producer_error = "activity queue capacity exceeded"
+        with self._enqueue_lock:
+            if self._closed.is_set():
+                return
+            try:
+                self._queue.put({
+                    "activity_id": uuid5(self._run_id, f"{platform}:{position}").hex,
+                    "platform": platform,
+                    "simulation_id": self._simulation_id,
+                    "run_id": self._run_id.hex,
+                    "text": text,
+                    "reference_time": timestamp.isoformat(),
+                }, timeout=2)
+            except Full:
+                self._producer_error = "activity queue capacity exceeded"
 
     def _append(self, activity: dict) -> None:
         for attempt in range(self.ATTEMPTS):
@@ -127,7 +130,8 @@ class LocalGraphMemoryUpdater:
 
     def stop(self):
         # The runner stops reading the action logs before calling stop.
-        self._closed.set()
+        with self._enqueue_lock:
+            self._closed.set()
         self._worker_thread.join(timeout=self.DRAIN_TIMEOUT)
         if self._worker_thread.is_alive():
             self._worker_error = "activity drain timed out"

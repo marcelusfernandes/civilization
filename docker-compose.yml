@@ -6,7 +6,16 @@ services:
     pull_policy: build
     container_name: civilization
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      GRAPH_SERVICE_URL: http://graph-service:8000
+      GRAPH_SERVICE_TOKEN: ""
+      GRAPH_SERVICE_TOKEN_FILE: /run/secrets/graph_service_token
+    secrets: [graph_service_token]
+    depends_on:
+      graph-service:
+        condition: service_healthy
     ports:
       - "3000:3000"
       - "5001:5001"
@@ -16,12 +25,14 @@ services:
 
   graph-service:
     build: ./graph-service
-    profiles: [graph-runtime]
     env_file:
-      - .graph-service.env
+      - path: .graph-service.env
+        required: false
     environment:
       GRAPH_NEO4J_URI: bolt://neo4j:7687
+      GRAPH_NEO4J_PASSWORD: ""
       GRAPH_NEO4J_PASSWORD_FILE: /run/secrets/neo4j_password
+      GRAPH_SERVICE_TOKEN: ""
       GRAPH_SERVICE_TOKEN_FILE: /run/secrets/graph_service_token
     secrets: [neo4j_password, graph_service_token]
     networks: [default, graph]
@@ -39,7 +50,6 @@ services:
 
   neo4j:
     image: neo4j:5.26.34
-    profiles: [graph, graph-runtime]
     networks: [graph]
     # Validate the secret before Neo4j can log a malformed auth value.
     entrypoint:

@@ -6,15 +6,6 @@ from typing import Any, Dict, List, Optional
 MAX_ONTOLOGY_TYPES = 10
 MAX_ONTOLOGY_ATTRIBUTES = 10
 MAX_ONTOLOGY_SOURCE_TARGETS = 10
-RESERVED_ONTOLOGY_ATTRIBUTE_NAMES = frozenset({
-    "uuid",
-    "name",
-    "group_id",
-    "graph_id",
-    "name_embedding",
-    "summary",
-    "created_at",
-})
 
 _FALLBACK_ATTRIBUTE = {
     "name": "details",
@@ -50,7 +41,7 @@ def normalize_ontology_attribute(attribute: Any) -> Optional[Dict[str, Any]]:
 
 
 def normalize_ontology_attributes(attributes: Any) -> List[Dict[str, Any]]:
-    """Return a non-empty Zep-compatible attribute list within service limits."""
+    """Return a non-empty attribute list within service limits."""
 
     if not isinstance(attributes, list):
         attributes = []
@@ -75,7 +66,7 @@ def normalize_ontology_source_targets(
     *,
     limit: int | None = MAX_ONTOLOGY_SOURCE_TARGETS,
 ) -> List[Dict[str, str]]:
-    """Return unique, structurally valid source-target pairs within Zep limits."""
+    """Return unique, structurally valid source-target pairs within the configured limit."""
 
     if not isinstance(source_targets, list):
         return []

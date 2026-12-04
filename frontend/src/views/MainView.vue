@@ -61,7 +61,7 @@
           :projectData="projectData"
           :ontologyProgress="ontologyProgress"
           :buildProgress="buildProgress"
-          :buildError="projectData?.graph_provider === 'graphiti' && currentPhase === 1 ? error : ''"
+          :buildError="currentPhase === 1 ? error : ''"
           @retry-build="startBuildGraph"
           :graphData="graphData"
           :systemLogs="systemLogs"
@@ -254,9 +254,9 @@ const loadProject = async () => {
       
       if (res.data.status === 'ontology_generated' && !res.data.graph_id) {
         await startBuildGraph()
-      } else if (res.data.status === 'graph_building' && res.data.graph_provider === 'graphiti') {
+      } else if (res.data.status === 'graph_building') {
         await startBuildGraph()
-      } else if (res.data.status === 'failed' && res.data.graph_provider === 'graphiti') {
+      } else if (res.data.status === 'failed') {
         currentPhase.value = 1
         error.value = res.data.error
       } else if (res.data.status === 'graph_building' && res.data.graph_build_task_id) {

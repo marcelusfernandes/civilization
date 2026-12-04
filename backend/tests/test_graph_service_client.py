@@ -1,9 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from importlib.util import find_spec
 
 from flask import Flask
 import httpx
 import pytest
 
+from app import create_app
+from app.config import Config
 from app.services.graph.client import GraphServiceClient, GraphServiceError
 
 
@@ -66,3 +69,22 @@ def test_malformed_graph_config_reports_field_without_credentials(config):
     with pytest.raises(GraphServiceError, match="GRAPH_SERVICE_URL") as caught:
         GraphServiceClient.from_config(config)
     assert "password" not in str(caught.value)
+
+
+def test_flask_starts_with_a_file_token_without_a_cloud_sdk(tmp_path, monkeypatch):
+    token = tmp_path / "graph-token"
+    token.write_text("synthetic-test-token-" * 3, encoding="ascii")
+    monkeypatch.setattr(Config, "GRAPH_SERVICE_TOKEN_FILE", str(token))
+    monkeypatch.setattr(Config, "GRAPH_SERVICE_TOKEN", None)
+    monkeypatch.setattr(Config, "LLM_API_KEY", "fixture-key")
+    monkeypatch.delenv("ZEP_API_KEY", raising=False)
+    assert find_spec("zep_cloud") is None
+    assert Config.validate() == []
+    assert create_app().test_client().get("/health").get_json()["status"] == "ok"
+
+
+def test_flask_configuration_reports_missing_graph_credentials(monkeypatch):
+    monkeypatch.setattr(Config, "GRAPH_SERVICE_TOKEN_FILE", None)
+    monkeypatch.setattr(Config, "GRAPH_SERVICE_TOKEN", None)
+    monkeypatch.setattr(Config, "LLM_API_KEY", "fixture-key")
+    assert Config.validate() == ["Set a valid GRAPH_SERVICE_TOKEN or GRAPH_SERVICE_TOKEN_FILE"]
