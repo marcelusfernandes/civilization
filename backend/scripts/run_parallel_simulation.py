@@ -1112,7 +1112,9 @@ async def run_twitter_simulation(
     simulation_dir: str,
     action_logger: Optional[PlatformActionLogger] = None,
     main_logger: Optional[SimulationLogManager] = None,
-    max_rounds: Optional[int] = None
+    max_rounds: Optional[int] = None,
+    *,
+    strict_action_log: bool = False,
 ) -> PlatformSimulation:
     """运行Twitter模拟
     
@@ -1301,7 +1303,9 @@ async def run_reddit_simulation(
     simulation_dir: str,
     action_logger: Optional[PlatformActionLogger] = None,
     main_logger: Optional[SimulationLogManager] = None,
-    max_rounds: Optional[int] = None
+    max_rounds: Optional[int] = None,
+    *,
+    strict_action_log: bool = False,
 ) -> PlatformSimulation:
     """运行Reddit模拟
     
