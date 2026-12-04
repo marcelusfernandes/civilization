@@ -387,7 +387,7 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     documents = checkpoint(north_graph)
     north_dir = prepare_fixture("sim_north", north, north_graph)
     south_dir = prepare_fixture("sim_south", south, south_graph, hold_rounds_open=True)
-    prepare_fixture("sim_disabled", south, south_graph)
+    disabled_dir = prepare_fixture("sim_disabled", south, south_graph)
     prepare_fixture("sim_failed", south, south_graph)
     pause = state / "pause-activity-sim_north-reddit"
     lost_reply = state / "lose-activity-reply-sim_north-twitter"
@@ -447,6 +447,29 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert status("sim_disabled")["twitter_actions_count"] == 3
     assert activity(south_graph) == south_activity
     assert close("sim_disabled")["result"]["fixture_closed"] is True
+
+    # Keep the first run's end marker on disk. The second run emits new
+    # actions but has not reached its own end when the monitor reads them.
+    (disabled_dir / "fixture-actions-emitted").unlink()
+    (disabled_dir / "simulation_config.json").write_text(
+        '{"hold_rounds_open": true}', encoding="utf-8",
+    )
+    def restart_disabled():
+        response = start("sim_disabled", False, "twitter")
+        if response.status_code == 400 and "force" in response.text.lower():
+            return None
+        return success(response)
+
+    assert wait_until(restart_disabled)["graph_memory_update_enabled"] is False
+    wait_until((disabled_dir / "fixture-actions-emitted").exists)
+    wait_until(lambda: status("sim_disabled")["twitter_actions_count"] > 0)
+    rerun = status("sim_disabled")
+    assert rerun["runner_status"] == "running"
+    assert rerun["twitter_actions_count"] == 3
+    assert rerun["twitter_completed"] is False
+    stopped_disabled = backend.post("/api/simulation/stop", json={"simulation_id": "sim_disabled"})
+    assert success(stopped_disabled)["runner_status"] == "stopped"
+    assert activity(south_graph) == south_activity
 
     (state / "fail-activity-sim_failed-reddit").touch()
     assert success(start("sim_failed", True))["graph_memory_update_enabled"] is True

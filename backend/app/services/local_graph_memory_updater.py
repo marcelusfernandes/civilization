@@ -38,7 +38,6 @@ class LocalGraphMemoryUpdater:
         self._worker_error: str | None = None
         self._producer_error: str | None = None
         self._committed = 0
-        self.log_positions: dict[str, int] = {}
 
     @property
     def _running(self):

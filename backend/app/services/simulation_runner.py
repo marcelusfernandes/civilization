@@ -604,16 +604,16 @@ class SimulationRunner:
             if local_client is not None:
                 cmd.append("--strict-action-log")
 
-            updater = ZepGraphMemoryManager.get_updater(simulation_id)
-            if isinstance(updater, LocalGraphMemoryUpdater):
-                # The logger appends across runs. Never ingest a previous run's
-                # history, including a platform left disabled by the new run.
+            log_positions = {}
+            if local_graph:
+                # OASIS appends to these files across runs. The monitor
+                # starts at the new run boundary, with or without memory.
                 for name in ("twitter", "reddit"):
                     action_log = os.path.join(sim_dir, name, "actions.jsonl")
                     try:
-                        updater.log_positions[name] = os.path.getsize(action_log)
+                        log_positions[name] = os.path.getsize(action_log)
                     except FileNotFoundError:
-                        updater.log_positions[name] = 0
+                        log_positions[name] = 0
 
             # 创建主日志文件，避免 stdout/stderr 管道缓冲区满导致进程阻塞
             main_log_path = os.path.join(sim_dir, "simulation.log")
@@ -650,7 +650,7 @@ class SimulationRunner:
 
             monitor_thread = threading.Thread(
                 target=cls._monitor_simulation,
-                args=(simulation_id, current_locale),
+                args=(simulation_id, current_locale, log_positions),
                 daemon=True
             )
 
@@ -715,7 +715,9 @@ class SimulationRunner:
         return state
     
     @classmethod
-    def _monitor_simulation(cls, simulation_id: str, locale: str = 'zh'):
+    def _monitor_simulation(
+        cls, simulation_id: str, locale: str = 'zh', log_positions: dict[str, int] | None = None,
+    ):
         """监控模拟进程，解析动作日志"""
         set_locale(locale)
         sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
@@ -730,10 +732,7 @@ class SimulationRunner:
         if not process or not state:
             return
         
-        local_updater = ZepGraphMemoryManager.get_updater(simulation_id)
-        log_positions = (
-            local_updater.log_positions if isinstance(local_updater, LocalGraphMemoryUpdater) else {}
-        )
+        log_positions = log_positions or {}
         twitter_position = log_positions.get("twitter", 0)
         reddit_position = log_positions.get("reddit", 0)
         
