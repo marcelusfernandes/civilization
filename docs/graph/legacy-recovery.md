@@ -11,8 +11,8 @@ uploads again if the extracted text is missing. It reuses the saved ontology
 when available. If the ontology is missing and the original simulation request
 was saved, it generates a new ontology using the configured model. When the page
 finds readable report text associated with a saved simulation, select the report
-to read it directly from disk. Existing simulation histories remain available in
-the home page history.
+to read it directly from disk. The home page history and saved report bookmarks
+also open completed reports with retained Markdown when replay logs are missing.
 
 ## Create and recover a copy
 

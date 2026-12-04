@@ -11,6 +11,7 @@ from app.models.project import ProjectManager
 from app.services.graph import legacy_recovery
 from app.services.report_agent import ReportManager
 from app.services.simulation_manager import SimulationManager
+from app.services.simulation_runner import SimulationRunner
 
 
 @pytest.fixture
@@ -18,6 +19,7 @@ def app(tmp_path, monkeypatch):
     for model, attr, directory in (
         (ProjectManager, "PROJECTS_DIR", "projects"),
         (SimulationManager, "SIMULATION_DATA_DIR", "simulations"),
+        (SimulationRunner, "RUN_STATE_DIR", "simulations"),
         (ReportManager, "REPORTS_DIR", "reports"),
     ):
         monkeypatch.setattr(model, attr, str(tmp_path / directory))
@@ -126,7 +128,8 @@ def test_opt_in_failure_retry_backup_and_rollback(app, tmp_path, monkeypatch):
     assert fresh.json["data"]["project_id"] != copy_id
 
 
-def test_no_source_saved_report_and_new_local_project(app, tmp_path):
+@pytest.mark.parametrize("separate_markdown", [False, True])
+def test_no_source_saved_report_and_new_local_project(app, tmp_path, separate_markdown):
     original = _legacy(tmp_path, "proj_without_source")
     simulation = tmp_path / "simulations" / "sim_saved"
     simulation.mkdir(parents=True)
@@ -135,13 +138,18 @@ def test_no_source_saved_report_and_new_local_project(app, tmp_path):
     }), encoding="utf-8")
     reports = tmp_path / "reports"
     reports.mkdir()
-    (reports / "report_saved.json").write_text(json.dumps({
+    text = "# Stored fixture report\n\n<script>untouched Markdown</script>"
+    metadata = {
         "report_id": "report_saved", "simulation_id": "sim_saved",
         "graph_id": "zep-fixture-proj_without_source", "status": "completed",
         "simulation_requirement": "Discuss the original source.",
         "created_at": "2025-01-01",
-    }), encoding="utf-8")
-    (reports / "report_saved.md").write_text("# Stored fixture report", encoding="utf-8")
+    }
+    if separate_markdown:
+        (reports / "report_saved.md").write_text(text, encoding="utf-8")
+    else:
+        metadata["markdown_content"] = text
+    (reports / "report_saved.json").write_text(json.dumps(metadata), encoding="utf-8")
     (reports / "report_broken.json").write_text("{invalid json", encoding="utf-8")
     local = _legacy(tmp_path, "proj_local", graph_provider="graphiti", graph_id="local_fixture")
     client = app.test_client()
@@ -160,7 +168,11 @@ def test_no_source_saved_report_and_new_local_project(app, tmp_path):
     assert details["simulation_count"] == 1
     assert details["reports"] == [{"report_id": "report_saved", "created_at": "2025-01-01", "title": None}]
     assert client.post(endpoint, json={"confirm": True}).status_code == 409
-    assert client.get("/api/report/report_saved").json["data"]["markdown_content"] == "# Stored fixture report"
+    history = client.get("/api/simulation/history").json["data"]
+    assert [(item["simulation_id"], item["report_id"]) for item in history] == [("sim_saved", "report_saved")]
+    report = client.get("/api/report/report_saved").json["data"]
+    assert report["saved_markdown_only"]
+    assert report["markdown_content"] == text
     assert [_snapshot(path) for path in (original, local, simulation, reports)] == before
 
 
@@ -175,3 +187,30 @@ def test_recovery_can_extract_retained_uploads_without_cloud_metadata(app, tmp_p
     assert response.status_code == 201
     copy_id = response.json["data"]["project_id"]
     assert "Synthetic retained upload." in ProjectManager.get_extracted_text(copy_id)
+
+
+@pytest.mark.parametrize("status", ["generating", "completed"])
+def test_modern_reports_keep_replay_and_history_link(app, tmp_path, status):
+    _legacy(tmp_path, "proj_modern", graph_provider="graphiti", graph_id="local_report_graph")
+    simulation = tmp_path / "simulations" / "sim_modern"
+    simulation.mkdir(parents=True)
+    (simulation / "state.json").write_text(json.dumps({
+        "project_id": "proj_modern", "graph_id": "local_report_graph",
+    }), encoding="utf-8")
+    report = tmp_path / "reports" / "report_modern"
+    report.mkdir(parents=True)
+    (report / "meta.json").write_text(json.dumps({
+        "report_id": report.name, "simulation_id": simulation.name, "graph_id": "local_report_graph",
+        "status": status, "simulation_requirement": "Discuss the original source.",
+        "markdown_content": "# Stored partial or completed report",
+    }), encoding="utf-8")
+    if status == "completed":
+        (report / "agent_log.jsonl").write_text(json.dumps({
+            "action": "planning_complete", "details": {"outline": {"title": "Replay", "sections": []}},
+        }) + "\n", encoding="utf-8")
+
+    client = app.test_client()
+    assert client.get("/api/simulation/history").json["data"][0]["report_id"] == "report_modern"
+    details = client.get("/api/report/report_modern").json["data"]
+    assert details["status"] == status
+    assert not details["saved_markdown_only"]

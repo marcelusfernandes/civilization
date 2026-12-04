@@ -2546,6 +2546,25 @@ class ReportManager:
         )
     
     @classmethod
+    def has_replay_outline(cls, report_id: str) -> bool:
+        """Check whether the saved agent log can populate the report replay."""
+        try:
+            with open(cls._get_agent_log_path(report_id), encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict) or event.get("action") != "planning_complete":
+                        continue
+                    details = event.get("details")
+                    if isinstance(details, dict) and isinstance(details.get("outline"), dict):
+                        return True
+        except (OSError, UnicodeError):
+            return False
+        return False
+
+    @classmethod
     def get_report_by_simulation(cls, simulation_id: str) -> Optional[Report]:
         """根据模拟ID获取报告"""
         cls._ensure_reports_dir()
