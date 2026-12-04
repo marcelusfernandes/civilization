@@ -48,7 +48,7 @@ Open [Civilization](http://localhost:3000) and check the [backend health endpoin
 
 ## Docker
 
-With the same `.env`, run `docker compose up --build -d`. Compose builds the image from this checkout, exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services.
+With the same `.env`, run `docker compose up --build -d`. Compose builds the image from this checkout, exposes ports 3000 and 5001 and keeps local project data in `backend/uploads`. Run `docker compose down` to stop the services. See the [local Neo4j guide](docs/graph/local-neo4j.md) to start the optional graph database.
 
 The [image workflow](.github/workflows/docker-image.yml) publishes `ghcr.io/marcelusfernandes/civilization` on a tag push or a manual publish from the default branch. Local builds work before the first image is published.
 

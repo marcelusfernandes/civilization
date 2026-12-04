@@ -13,3 +13,51 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend/uploads:/app/backend/uploads
+
+  neo4j:
+    image: neo4j:5.26.34
+    profiles: [graph]
+    # Validate the secret before Neo4j can log a malformed auth value.
+    entrypoint:
+      - tini
+      - -g
+      - --
+      - /bin/sh
+      - -ec
+      - |
+        password=$$(cat /run/secrets/neo4j_password)
+        case "$$password" in
+          neo4j|*/*|*[![:graph:]]*) password= ;;
+        esac
+        if [ "$${#password}" -lt 8 ]; then
+          echo "Neo4j requires a password of at least 8 printable non-space ASCII characters without slashes." >&2
+          exit 1
+        fi
+        export NEO4J_AUTH="neo4j/$$password"
+        exec /startup/docker-entrypoint.sh neo4j
+    ports:
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
+    restart: unless-stopped
+    secrets:
+      - neo4j_password
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          NEO4J_PASSWORD=$$(cat /run/secrets/neo4j_password) &&
+          export NEO4J_PASSWORD &&
+          cypher-shell -a bolt://127.0.0.1:7687 -u neo4j -d neo4j 'RETURN 1;' >/dev/null 2>&1
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 45s
+
+secrets:
+  neo4j_password:
+    file: ./.neo4j-password
+
+volumes:
+  neo4j_data:
