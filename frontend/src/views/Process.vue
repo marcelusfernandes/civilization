@@ -566,10 +566,10 @@ const initProject = async () => {
 
 // 处理新建项目 - 调用 ontology/generate API
 const handleNewProject = async () => {
-  const pending = getPendingUpload()
+  const formData = getPendingUpload()
   
-  if (!pending.isPending || pending.files.length === 0) {
-    error.value = '没有待上传的文件，请返回首页重新操作'
+  if (!formData) {
+    error.value = '请返回首页并为项目提供源资料'
     loading.value = false
     return
   }
@@ -577,17 +577,10 @@ const handleNewProject = async () => {
   try {
     loading.value = true
     currentPhase.value = 0 // 本体生成阶段
-    ontologyProgress.value = { message: '正在上传文件并分析文档...' }
-    
-    // 构建 FormData
-    const formDataObj = new FormData()
-    pending.files.forEach(file => {
-      formDataObj.append('files', file)
-    })
-    formDataObj.append('simulation_requirement', pending.simulationRequirement)
+    ontologyProgress.value = { message: '正在分析源资料...' }
     
     // 调用本体生成 API
-    const response = await generateOntology(formDataObj)
+    const response = await generateOntology(formData)
     
     if (response.success) {
       // 清除待上传数据

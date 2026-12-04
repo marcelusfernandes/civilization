@@ -150,6 +150,10 @@ errors, check the relevant URL, key, model and embedding dimension.
 
 ## Project behavior
 
+Start a project by uploading files or pasting text on the home page. Enter the
+objective separately in **Simulation Requirement**. On reopening a text
+project, expand **Pasted source context** in the ontology step.
+
 The app saves the graph ID and provider before ingesting the first chunk. Open
 the project again to continue a build interrupted by an application restart.
 Use **Retry graph build** after a failed task. The service validates the saved
@@ -169,7 +173,7 @@ Projects with legacy Zep graph references open the recovery page. Use it to
 read saved reports and stage a separate local project from retained source.
 
 The inspector uses `GET /api/graph/data/{graph_id}`. Reset through
-`POST /api/graph/project/{project_id}/reset` to retain the upload and
+`POST /api/graph/project/{project_id}/reset` to retain the source and
 ontology. Send `DELETE /api/graph/delete/{graph_id}` to delete just the graph
 or `DELETE /api/graph/project/{project_id}` to delete the project and graph.
 The delete routes return 404 for an already removed reference. Active builds,

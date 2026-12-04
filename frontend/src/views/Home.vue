@@ -125,15 +125,28 @@
 
         <!-- 右栏：交互控制台 -->
         <div class="right-panel">
-          <div class="console-box">
-            <!-- 上传区域 -->
+          <form class="console-box" novalidate @submit.prevent="startSimulation">
             <div class="console-section">
-              <div class="console-header">
-                <span class="console-label">{{ $t('home.realitySeed') }}</span>
+              <fieldset class="source-mode" :disabled="loading">
+                <legend class="console-header">{{ $t('home.sourceMaterial') }}</legend>
+                <div class="source-choices">
+                  <label>
+                    <input v-model="sourceType" type="radio" name="source-type" value="upload">
+                    {{ $t('home.sourceUpload') }}
+                  </label>
+                  <label>
+                    <input v-model="sourceType" type="radio" name="source-type" value="text">
+                    {{ $t('home.sourcePaste') }}
+                  </label>
+                </div>
+              </fieldset>
+
+              <div v-if="sourceType === 'upload'" class="console-header">
                 <span class="console-meta">{{ $t('home.supportedFormats') }}</span>
               </div>
               
-              <div 
+              <div
+                v-if="sourceType === 'upload'"
                 class="upload-zone"
                 :class="{ 'drag-over': isDragOver, 'has-files': files.length > 0 }"
                 @dragover.prevent="handleDragOver"
@@ -145,25 +158,50 @@
                   ref="fileInput"
                   type="file"
                   multiple
-                  accept=".pdf,.md,.txt"
+                  accept=".pdf,.md,.markdown,.txt"
                   @change="handleFileSelect"
-                  style="display: none"
+                  hidden
                   :disabled="loading"
                 />
                 
                 <div v-if="files.length === 0" class="upload-placeholder">
                   <div class="upload-icon">↑</div>
                   <div class="upload-title">{{ $t('home.dragToUpload') }}</div>
-                  <div class="upload-hint">{{ $t('home.orBrowse') }}</div>
                 </div>
                 
                 <div v-else class="file-list">
                   <div v-for="(file, index) in files" :key="index" class="file-item">
                     <span class="file-icon">📄</span>
                     <span class="file-name">{{ file.name }}</span>
-                    <button @click.stop="removeFile(index)" class="remove-btn">×</button>
+                    <button
+                      type="button"
+                      class="remove-btn"
+                      :aria-label="$t('home.removeFile', { name: file.name })"
+                      :disabled="loading"
+                      @click.stop="removeFile(index)"
+                    >×</button>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  class="browse-files"
+                  :disabled="loading"
+                  :aria-describedby="validationError === 'api.requireFileUpload' ? 'source-form-error' : undefined"
+                  @click.stop="triggerFileInput"
+                >{{ $t('home.browseFiles') }}</button>
+              </div>
+              <div v-else class="input-wrapper">
+                <textarea
+                  v-model="sourceText"
+                  class="code-input"
+                  :aria-label="$t('home.sourcePaste')"
+                  :placeholder="$t('home.sourceTextPlaceholder')"
+                  :aria-invalid="validationError === 'api.requireSourceText'"
+                  :aria-describedby="validationError === 'api.requireSourceText' ? 'source-form-error' : undefined"
+                  rows="6"
+                  required
+                  :disabled="loading"
+                ></textarea>
               </div>
             </div>
 
@@ -175,14 +213,18 @@
             <!-- 输入区域 -->
             <div class="console-section">
               <div class="console-header">
-                <span class="console-label">{{ $t('home.simulationPrompt') }}</span>
+                <label for="simulation-requirement">{{ $t('home.simulationPrompt') }}</label>
               </div>
               <div class="input-wrapper">
                 <textarea
-                  v-model="formData.simulationRequirement"
+                  id="simulation-requirement"
+                  v-model="simulationRequirement"
                   class="code-input"
                   :placeholder="$t('home.promptPlaceholder')"
+                  :aria-invalid="validationError === 'api.requireSimulationRequirement'"
+                  :aria-describedby="validationError === 'api.requireSimulationRequirement' ? 'source-form-error' : undefined"
                   rows="6"
+                  required
                   :disabled="loading"
                 ></textarea>
                 <div class="model-badge">{{ $t('home.engineBadge') }}</div>
@@ -191,17 +233,20 @@
 
             <!-- 启动按钮 -->
             <div class="console-section btn-section">
+              <p v-if="validationError" id="source-form-error" class="validation-error" role="alert">
+                {{ $t(validationError) }}
+              </p>
               <button 
                 class="start-engine-btn"
-                @click="startSimulation"
-                :disabled="!canSubmit || loading"
+                type="submit"
+                :disabled="loading"
               >
                 <span v-if="!loading">{{ $t('home.startEngine') }}</span>
                 <span v-else>{{ $t('home.initializing') }}</span>
                 <span class="btn-arrow">→</span>
               </button>
             </div>
-          </div>
+          </form>
         </div>
       </section>
 
@@ -226,6 +271,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { listLegacyProjects } from '../api/graph'
 import { useRouter } from 'vue-router'
+import { setPendingUpload } from '../store/pendingUpload'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 
@@ -242,25 +288,25 @@ onMounted(async () => {
   }
 })
 
-// 表单数据
-const formData = ref({
-  simulationRequirement: ''
-})
-
-// 文件列表
+const sourceType = ref('upload')
+const sourceText = ref('')
+const simulationRequirement = ref('')
 const files = ref([])
 
 // 状态
 const loading = ref(false)
-const error = ref('')
+const submitAttempted = ref(false)
 const isDragOver = ref(false)
 
 // 文件输入引用
 const fileInput = ref(null)
 
-// 计算属性:是否可以提交
-const canSubmit = computed(() => {
-  return formData.value.simulationRequirement.trim() !== '' && files.value.length > 0
+const validationError = computed(() => {
+  if (!submitAttempted.value) return ''
+  if (!simulationRequirement.value.trim()) return 'api.requireSimulationRequirement'
+  if (sourceType.value === 'text' && !sourceText.value.trim()) return 'api.requireSourceText'
+  if (sourceType.value === 'upload' && !files.value.length) return 'api.requireFileUpload'
+  return ''
 })
 
 // 触发文件选择
@@ -299,7 +345,7 @@ const handleDrop = (e) => {
 const addFiles = (newFiles) => {
   const validFiles = newFiles.filter(file => {
     const ext = file.name.split('.').pop().toLowerCase()
-    return ['pdf', 'md', 'txt'].includes(ext)
+    return ['pdf', 'md', 'markdown', 'txt'].includes(ext)
   })
   files.value.push(...validFiles)
 }
@@ -318,19 +364,25 @@ const scrollToBottom = () => {
 }
 
 // 开始模拟 - 立即跳转，API调用在Process页面进行
-const startSimulation = () => {
-  if (!canSubmit.value || loading.value) return
-  
-  // 存储待上传的数据
-  import('../store/pendingUpload.js').then(({ setPendingUpload }) => {
-    setPendingUpload(files.value, formData.value.simulationRequirement)
-    
-    // 立即跳转到Process页面（使用特殊标识表示新建项目）
-    router.push({
+const startSimulation = async () => {
+  submitAttempted.value = true
+  if (validationError.value || loading.value) return
+
+  loading.value = true
+  setPendingUpload({
+    sourceType: sourceType.value,
+    files: files.value,
+    sourceText: sourceText.value,
+    simulationRequirement: simulationRequirement.value
+  })
+  try {
+    await router.push({
       name: 'Process',
       params: { projectId: 'new' }
     })
-  })
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -730,11 +782,38 @@ const startSimulation = () => {
   color: #666;
 }
 
+.source-mode {
+  margin: 0 0 15px;
+  padding: 0;
+  border: 0;
+}
+
+.source-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
+
+.source-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.source-choices input {
+  margin: 0;
+  accent-color: var(--black);
+}
+
 .upload-zone {
   border: 1px dashed #CCC;
   height: 200px;
   overflow-y: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   cursor: pointer;
@@ -743,10 +822,11 @@ const startSimulation = () => {
 }
 
 .upload-zone.has-files {
-  align-items: flex-start;
+  justify-content: flex-start;
 }
 
-.upload-zone:hover {
+.upload-zone:hover,
+.upload-zone.drag-over {
   background: #F0F0F0;
   border-color: #999;
 }
@@ -772,10 +852,15 @@ const startSimulation = () => {
   margin-bottom: 5px;
 }
 
-.upload-hint {
+.browse-files {
+  border: none;
+  padding: 4px;
+  background: none;
   font-family: var(--font-mono);
   font-size: 0.75rem;
-  color: #999;
+  color: #555;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .file-list {
@@ -799,6 +884,7 @@ const startSimulation = () => {
 .file-name {
   flex: 1;
   margin: 0 10px;
+  overflow-wrap: anywhere;
 }
 
 .remove-btn {
@@ -837,6 +923,11 @@ const startSimulation = () => {
   background: #FAFAFA;
 }
 
+.input-wrapper:focus-within {
+  outline: 2px solid var(--black);
+  outline-offset: 2px;
+}
+
 .code-input {
   width: 100%;
   border: none;
@@ -848,6 +939,12 @@ const startSimulation = () => {
   resize: vertical;
   outline: none;
   min-height: 150px;
+}
+
+.validation-error {
+  margin: 0 0 10px;
+  color: #a12820;
+  font-size: 0.85rem;
 }
 
 .model-badge {

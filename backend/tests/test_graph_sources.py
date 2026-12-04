@@ -1,0 +1,194 @@
+import io
+from time import monotonic, sleep
+
+import fitz
+import pytest
+
+from app import create_app
+from app.api import graph as graph_api
+from app.models.project import Project, ProjectManager
+
+
+ONTOLOGY_URL = "/api/graph/ontology/generate"
+OBJECTIVE = "How will residents respond to the proposed change?"
+SOURCE = "  明日开通。\n\nThe library opens a new branch on Saturday.  "
+
+
+@pytest.fixture
+def graph_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(ProjectManager, "PROJECTS_DIR", str(tmp_path / "projects"))
+    ontology_inputs = []
+
+    class Generator:
+        def generate(self, **kwargs):
+            ontology_inputs.append(kwargs)
+            return {"entity_types": [], "edge_types": []}
+
+    monkeypatch.setattr(graph_api, "OntologyGenerator", Generator)
+    app = create_app()
+    app.config.update(TESTING=True)
+    return app, ontology_inputs
+
+
+def post_ontology(client, data, locale="en"):
+    return client.post(
+        ONTOLOGY_URL, data=data, content_type="multipart/form-data",
+        headers={"Accept-Language": locale},
+    )
+
+
+@pytest.mark.parametrize(
+    "data, error",
+    [
+        ({}, "Enter a simulation requirement."),
+        ({"simulation_requirement": " \n\t"}, "Enter a simulation requirement."),
+        ({"simulation_requirement": " ", "source_type": "text", "source_text": SOURCE},
+         "Enter a simulation requirement."),
+        ({"simulation_requirement": OBJECTIVE}, "Please upload at least one document file"),
+        ({"simulation_requirement": OBJECTIVE, "source_type": "text"},
+         "Paste some source text to continue."),
+        ({"simulation_requirement": OBJECTIVE, "source_type": "text", "source_text": " \n\t"},
+         "Paste some source text to continue."),
+        ({"simulation_requirement": OBJECTIVE, "source_type": "upload", "source_text": SOURCE},
+         "Please upload at least one document file"),
+        ({"simulation_requirement": OBJECTIVE, "source_type": "other"},
+         "Choose a supported source type (upload or text)."),
+    ],
+)
+def test_invalid_source_does_not_create_project(graph_app, data, error):
+    app, ontology_inputs = graph_app
+    response = post_ontology(app.test_client(), data)
+
+    assert response.status_code == 400
+    assert response.json == {"success": False, "error": error}
+    assert ontology_inputs == []
+    assert ProjectManager.list_projects() == []
+
+
+def test_blank_text_error_is_localized(graph_app):
+    app, _ = graph_app
+    response = post_ontology(app.test_client(), {
+        "simulation_requirement": OBJECTIVE,
+        "source_type": "text",
+        "source_text": "　",
+    }, locale="zh")
+
+    assert response.status_code == 400
+    assert response.json["error"] == "请粘贴源文本后继续。"
+
+
+def test_large_text_request_returns_a_validation_error(graph_app):
+    app, ontology_inputs = graph_app
+    app.config.update(MAX_FORM_MEMORY_SIZE=2048)
+    response = post_ontology(app.test_client(), {
+        "simulation_requirement": OBJECTIVE,
+        "source_type": "text",
+        "source_text": "a" * 4096,
+    })
+
+    assert response.status_code == 413
+    assert "request is too large" in response.json["error"]
+    assert ontology_inputs == []
+    assert ProjectManager.list_projects() == []
+
+
+@pytest.mark.parametrize("include_inactive_file", [False, True])
+def test_pasted_text_is_used_for_ontology_build_and_reopen(
+    graph_app, monkeypatch, include_inactive_file,
+):
+    app, ontology_inputs = graph_app
+    client = app.test_client()
+    form = {
+        "simulation_requirement": OBJECTIVE,
+        "source_type": "text",
+        "source_text": SOURCE.replace("\n", "\r\n"),
+    }
+    if include_inactive_file:
+        form["files"] = (io.BytesIO(b"Inactive upload"), "unused.txt")
+
+    response = post_ontology(client, form)
+    assert response.status_code == 200
+    saved = response.json["data"]
+    project_id = saved["project_id"]
+    assert saved["source_text"] == SOURCE
+    assert saved["simulation_requirement"] == OBJECTIVE
+    assert saved["total_text_length"] == len(SOURCE)
+    assert saved["source_type"] == "text"
+    assert saved["files"] == ProjectManager.get_project_files(project_id) == []
+    assert ontology_inputs == [{
+        "document_texts": [SOURCE],
+        "simulation_requirement": OBJECTIVE,
+        "additional_context": None,
+    }]
+
+    build_inputs = []
+
+    def build_local_graph(client, ontology, chunks, *, project_id, on_progress):
+        build_inputs.append((project_id, ontology, chunks))
+        return {"node_count": 0, "edge_count": 0}
+
+    monkeypatch.setattr(graph_api, "_local_graph_client", lambda graph_id: graph_id)
+    monkeypatch.setattr(graph_api, "build_local_graph", build_local_graph)
+    reopened_client = create_app().test_client()
+    build = reopened_client.post("/api/graph/build", json={"project_id": project_id})
+    assert build.status_code == 200
+    task_url = f'/api/graph/task/{build.json["data"]["task_id"]}'
+    deadline = monotonic() + 5
+    while True:
+        task = reopened_client.get(task_url).json["data"]
+        if task["status"] in ("completed", "failed") or monotonic() >= deadline:
+            break
+        sleep(0.01)
+    assert task["status"] == "completed", task
+    assert build_inputs == [(project_id, saved["ontology"], [SOURCE])]
+
+    reopened = reopened_client.get(f"/api/graph/project/{project_id}").json["data"]
+    assert reopened["source_type"] == "text"
+    assert reopened["source_text"] == SOURCE
+    assert reopened["simulation_requirement"] == OBJECTIVE
+    assert reopened["status"] == "graph_completed"
+    assert "source_text" not in reopened_client.get("/api/graph/project/list").json["data"][0]
+
+
+@pytest.mark.parametrize("source_type", [None, "upload"])
+def test_multipart_file_upload_remains_compatible(graph_app, source_type):
+    app, ontology_inputs = graph_app
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "PDF source")
+        pdf_content = pdf.tobytes()
+
+    form = {
+        "simulation_requirement": OBJECTIVE,
+        "additional_context": "Analyze the first week.",
+        "files": [
+            (io.BytesIO(pdf_content), "notice.pdf"),
+            (io.BytesIO(b"# Markdown source"), "minutes.md"),
+            (io.BytesIO(b"## Long Markdown extension"), "plan.markdown"),
+            (io.BytesIO(b"Plain text source"), "note.txt"),
+        ],
+    }
+    if source_type is not None:
+        form["source_type"] = source_type
+        form["source_text"] = "Inactive pasted passage."
+
+    client = app.test_client()
+    response = post_ontology(client, form)
+    assert response.status_code == 200
+    project = response.json["data"]
+    assert project["source_type"] == "upload"
+    assert [file["filename"] for file in project["files"]] == [
+        "notice.pdf", "minutes.md", "plan.markdown", "note.txt",
+    ]
+    assert ontology_inputs == [{
+        "document_texts": [
+            "PDF source", "# Markdown source", "## Long Markdown extension", "Plain text source",
+        ],
+        "simulation_requirement": OBJECTIVE,
+        "additional_context": "Analyze the first week.",
+    }]
+    reopened = client.get(f'/api/graph/project/{project["project_id"]}').json["data"]
+    assert "source_text" not in reopened
+
+
+def test_existing_project_metadata_defaults_to_upload():
+    assert Project.from_dict({"project_id": "proj_existing"}).source_type == "upload"
