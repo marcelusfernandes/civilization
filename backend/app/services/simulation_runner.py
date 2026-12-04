@@ -1170,6 +1170,7 @@ class SimulationRunner:
                 if not GraphMemoryManager.discard_inactive_updater(simulation_id):
                     raise SimulationStopPending("The previous graph writer is still active")
             cls._graph_memory_enabled.pop(simulation_id, None)
+            state.graph_sync.verifying = True
             state.graph_sync.replaying = True
             state.runner_status = RunnerStatus.STOPPING
             state.error = None

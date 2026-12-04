@@ -194,6 +194,7 @@
   "step3": {
     "graphSyncLabel": "Graphiti action sync",
     "graphSyncFinalizing": "Finalizing Graphiti action sync",
+    "graphSyncVerifying": "Checking which actions are already saved",
     "graphSyncIncomplete": "Graphiti action sync is incomplete",
     "graphSyncCompleted": "Graphiti action sync completed",
     "graphSyncProgress": "{committed} of {total} actions saved · {pending} pending",

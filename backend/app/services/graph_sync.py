@@ -19,8 +19,12 @@ class GraphSync:
     resumable: bool = False
     replaying: bool = False
     log_digests: dict[str, str] = field(default_factory=dict)
+    verifying: bool = False
 
     def snapshot(self, updater=None, *, failed=False):
+        if self.replaying and self.verifying:
+            # A lost reply can leave the local checkpoint behind Neo4j.
+            return {"total": self.total, "committed": None, "pending": None, "can_resume": False}
         stats = updater.get_stats() if updater else {}
         total = stats.get("total", self.total)
         committed = stats.get("committed", self.committed)
@@ -108,6 +112,7 @@ def reconcile(directory: Path, state, client: ProjectGraphClient, save):
 
     sync.run_id, sync.total, sync.committed = run_id, len(actions), len(receipts)
     sync.log_digests = writer.log_digests
+    sync.verifying = False
     save(state)
     for uid, activity in zip(expected, actions):
         if uid in receipts:

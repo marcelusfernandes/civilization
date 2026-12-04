@@ -194,6 +194,7 @@
   "step3": {
     "graphSyncLabel": "Graphiti 动作同步",
     "graphSyncFinalizing": "正在完成 Graphiti 动作同步",
+    "graphSyncVerifying": "正在核对已保存的动作",
     "graphSyncIncomplete": "Graphiti 动作同步未完成",
     "graphSyncCompleted": "Graphiti 动作同步已完成",
     "graphSyncProgress": "已保存 {committed} / {total} 个动作，剩余 {pending} 个",

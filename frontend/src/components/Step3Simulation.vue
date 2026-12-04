@@ -106,7 +106,7 @@
     <div v-if="graphSync || runStatus.graph_memory_incomplete" class="graph-sync">
       <div role="status">
         <strong>{{ $t(graphSyncStatusKey) }}</strong>
-        <div v-if="graphSync">
+        <div v-if="graphSync && graphSync.pending != null">
           {{ $t('step3.graphSyncProgress', graphSync) }}
           <progress
             v-if="graphSync.total > 0"
@@ -363,6 +363,7 @@ const graphSync = computed(() => runStatus.value.graph_sync)
 const canGenerateReport = computed(() => !isResuming.value && canGenerateSimulationReport(runStatus.value))
 const graphSyncStatusKey = computed(() => {
   const { runner_status, graph_memory_incomplete } = runStatus.value
+  if (runner_status === 'stopping' && graphSync.value?.pending === null) return 'step3.graphSyncVerifying'
   if (runner_status === 'stopping') return 'step3.graphSyncFinalizing'
   if (graph_memory_incomplete && runner_status === 'failed') return 'step3.graphSyncIncomplete'
   if (canGenerateReport.value && graphSync.value?.pending === 0) return 'step3.graphSyncCompleted'

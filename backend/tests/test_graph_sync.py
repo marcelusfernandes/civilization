@@ -186,7 +186,11 @@ def test_resume_route_claims_once_and_publishes_verified_result(run, monkeypatch
     app.add_url_rule("/<simulation_id>", view_func=api.resume_graph_sync, methods=["POST"])
     http = app.test_client()
     try:
-        assert http.post("/sim_test").status_code == 202
+        response = http.post("/sim_test")
+        assert response.status_code == 202
+        assert response.get_json()["data"]["graph_sync"] == dict(
+            total=3, committed=None, pending=None, can_resume=False,
+        )
         assert entered.wait(5)
         assert state.runner_status == RunnerStatus.STOPPING
         assert state.to_dict()["graph_sync"] == dict(total=3, committed=1, pending=2, can_resume=False)
