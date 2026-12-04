@@ -1,6 +1,11 @@
 // Tool results are stored verbatim for report replay and Raw Output.
-function sectionsIn(text) {
+const quickHeadings = /^(?:Current graph facts|Business validity at .+|相关事实:|相关边:|相关节点:)$/
+const panoramaHeadings = /^(?:(?:Current|Invalidated|Expired) graph facts|统计信息|【涉及实体】|【(?:当前有效事实|历史\/过期事实)】(?:\(.*\))?)$/
+const insightHeadings = /^(?:Current graph facts|预测数据统计|分析的子问题|【核心实体】|【关系链】|【关键事实】(?:\(.*\))?)$/
+
+function sectionsIn(text, knownHeadings) {
   const headings = [...text.matchAll(/^### ([^\n]+)\n/gm)]
+    .filter(([, title]) => knownHeadings.test(title))
   return headings.map(([header, title], index) => ({
     title,
     body: text.slice(headings[index].index + header.length, headings[index + 1]?.index)
@@ -68,7 +73,7 @@ function relations(text) {
 
 export function parseQuickSearch(source) {
   const text = String(source ?? '').replaceAll('\r\n', '\n')
-  const sections = sectionsIn(text)
+  const sections = sectionsIn(text, quickHeadings)
   const evidence = sections.find(entry => /^(?:Current graph facts$|Business validity at )/.test(entry.title))
   const asOf = evidence ? field(evidence.title, /^Business validity at (.+)$/) : ''
   const facts = evidence
@@ -86,7 +91,7 @@ export function parseQuickSearch(source) {
 
 export function parsePanorama(source) {
   const text = String(source ?? '').replaceAll('\r\n', '\n')
-  const sections = sectionsIn(text)
+  const sections = sectionsIn(text, panoramaHeadings)
   const graph = sections.some(entry => /^(?:Current|Invalidated|Expired) graph facts$/.test(entry.title))
   const facts = graph
     ? {
@@ -111,7 +116,7 @@ export function parsePanorama(source) {
 
 export function parseInsightForge(source) {
   const text = String(source ?? '').replaceAll('\r\n', '\n')
-  const sections = sectionsIn(text)
+  const sections = sectionsIn(text, insightHeadings)
   const current = sections.find(entry => entry.title === 'Current graph facts')
   return {
     query: field(text, /^分析问题:[ \t]*(.+)$/m),
