@@ -88,14 +88,14 @@ uv sync --project graph-service --python 3.11 --locked
 export GRAPH_NEO4J_URI=bolt://127.0.0.1:7687
 export GRAPH_NEO4J_PASSWORD_FILE="$PWD/.neo4j-password"
 export GRAPH_SERVICE_TOKEN_FILE="$PWD/.graph-service-token"
-uv run --directory graph-service --locked --env-file "$PWD/.graph-service.env" python -m civilization_graph
+uv run --directory graph-service --locked --env-file ../.graph-service.env python -m civilization_graph
 ```
 
 ```powershell
 $env:GRAPH_NEO4J_URI = 'bolt://127.0.0.1:7687'
 $env:GRAPH_NEO4J_PASSWORD_FILE = Join-Path $PWD '.neo4j-password'
 $env:GRAPH_SERVICE_TOKEN_FILE = Join-Path $PWD '.graph-service-token'
-uv run --directory graph-service --locked --env-file (Join-Path $PWD '.graph-service.env') python -m civilization_graph
+uv run --directory graph-service --locked --env-file ../.graph-service.env python -m civilization_graph
 ```
 
 更改 `NEO4J_BOLT_PORT` 后，`GRAPH_NEO4J_URI` 应使用实际宿主机端口。
