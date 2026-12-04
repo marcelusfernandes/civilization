@@ -14,7 +14,8 @@ import subprocess
 import signal
 import atexit
 from typing import Dict, Any, List, Optional, Union
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from datetime import datetime
 from enum import Enum
 from queue import Queue
@@ -29,6 +30,7 @@ from .graph.client import ProjectGraphClient
 from .graph.lifecycle import is_local_graph
 from .local_graph_memory_updater import LocalGraphMemoryIncomplete, LocalGraphMemoryUpdater
 from .graph_memory_manager import GraphMemoryManager
+from .graph_sync import GraphSync, reconcile
 from .simulation_ipc import SimulationIPCClient, CommandType, IPCResponse
 
 logger = get_logger('civilization.simulation_runner')
@@ -155,6 +157,7 @@ class SimulationRunState:
     local_graph_id: Optional[str] = None
     local_run_id: Optional[str] = None
     graph_memory_incomplete: bool = False
+    graph_sync: Optional[GraphSync] = None
     
     # 进程ID（用于停止）
     process_pid: Optional[int] = None
@@ -199,6 +202,10 @@ class SimulationRunState:
             "error": self.error,
             "local_graph_id": self.local_graph_id,
             "graph_memory_incomplete": self.graph_memory_incomplete,
+            "graph_sync": self.graph_sync.snapshot(
+                GraphMemoryManager.get_updater(self.simulation_id),
+                failed=self.runner_status == RunnerStatus.FAILED and self.graph_memory_incomplete,
+            ) if self.graph_sync else None,
             "process_pid": self.process_pid,
         }
     
@@ -345,6 +352,27 @@ class SimulationRunner:
                 process_pid=data.get("process_pid"),
             )
             
+            checkpoint = data.get("graph_sync_checkpoint")
+            if checkpoint:
+                state.graph_sync = GraphSync(**checkpoint)
+                if state.graph_sync.replaying:
+                    # Loading from disk means the previous recovery worker exited.
+                    state.graph_sync.replaying = False
+                    state.runner_status = RunnerStatus.FAILED
+                    state.error = "Graph synchronization interrupted. Resume to verify pending actions."
+            elif (
+                state.graph_memory_incomplete and state.runner_status == RunnerStatus.FAILED
+                and (state.error or "").startswith("Graph memory finalization failed:")
+                and (state.twitter_completed or state.reddit_completed)
+                and state.current_round >= state.total_rounds > 0
+            ):
+                # Old writers did not persist their activity UUID namespace.
+                # Resolve it only from unambiguous graph receipts during recovery.
+                state.graph_sync = GraphSync(
+                    total=state.twitter_actions_count + state.reddit_actions_count,
+                    resumable=True,
+                )
+
             # 加载最近动作
             actions_data = data.get("recent_actions", [])
             for a in actions_data:
@@ -374,6 +402,8 @@ class SimulationRunner:
         
         data = state.to_detail_dict()
         data["local_run_id"] = state.local_run_id
+        if state.graph_sync:
+            data["graph_sync_checkpoint"] = asdict(state.graph_sync)
 
         temporary = None
         try:
@@ -501,9 +531,10 @@ class SimulationRunner:
         # 如果启用图谱记忆更新，创建更新器
         if enable_graph_memory_update:
             try:
-                GraphMemoryManager.create_updater(
+                updater = GraphMemoryManager.create_updater(
                     simulation_id, graph_id, local_client=local_client,
                 )
+                state.graph_sync = GraphSync(run_id=updater.run_id)
                 cls._graph_memory_enabled[simulation_id] = True
                 logger.info(f"已启用图谱记忆更新: simulation_id={simulation_id}, graph_id={graph_id}")
             except Exception as e:
@@ -605,6 +636,11 @@ class SimulationRunner:
                         log_positions[name] = os.path.getsize(action_log)
                     except FileNotFoundError:
                         log_positions[name] = 0
+                if state.graph_sync:
+                    state.graph_sync.offsets = {
+                        name: offset for name, offset in log_positions.items()
+                        if getattr(state, f"{name}_running")
+                    }
 
             # 创建主日志文件，避免 stdout/stderr 管道缓冲区满导致进程阻塞
             main_log_path = os.path.join(sim_dir, "simulation.log")
@@ -816,6 +852,15 @@ class SimulationRunner:
                     state.reddit_running = False
 
                     if cls._graph_memory_enabled.get(simulation_id, False):
+                        updater = GraphMemoryManager.get_updater(simulation_id)
+                        if state.graph_sync:
+                            state.graph_sync.capture(updater)
+                            state.graph_sync.resumable = (
+                                desired_status == RunnerStatus.COMPLETED
+                                and (twitter_expected or reddit_expected)
+                                and (not twitter_expected or state.twitter_completed)
+                                and (not reddit_expected or state.reddit_completed)
+                            )
                         # STOPPING is a non-terminal ingestion barrier. The UI
                         # and report API must not observe COMPLETED until every
                         # accepted episode is committed and readable.
@@ -839,6 +884,9 @@ class SimulationRunner:
                             logger.error(f"停止图谱记忆更新器失败: {error}")
                             desired_status = RunnerStatus.FAILED
                             error_message = f"Graph memory finalization failed: {error}"
+                        finally:
+                            if state.graph_sync:
+                                state.graph_sync.capture(updater)
 
                     state.runner_status = desired_status
                     state.error = error_message
@@ -1102,12 +1150,78 @@ class SimulationRunner:
                 process.wait(timeout=5)
     
     @classmethod
+    def resume_graph_sync(cls, simulation_id: str, client: ProjectGraphClient) -> dict:
+        """Called under the graph lifecycle lock. Never launch an OASIS process."""
+        lock = cls._finalization_lock(simulation_id)
+        if not lock.acquire(blocking=False):
+            raise SimulationStopPending("Graph finalization is in progress")
+        try:
+            state = cls.get_run_state(simulation_id)
+            if not (
+                state and state.runner_status == RunnerStatus.FAILED
+                and state.graph_memory_incomplete and state.local_graph_id == client.graph_id
+                and state.graph_sync and state.graph_sync.resumable
+                and not state.graph_sync.replaying
+            ):
+                raise ValueError("No completed simulation with resumable graph writes")
+            if cls.has_local_process(simulation_id):
+                raise SimulationStopPending("The simulation environment is still closing. Retry once it stops.")
+            if GraphMemoryManager.get_updater(simulation_id) is not None:
+                if not GraphMemoryManager.discard_inactive_updater(simulation_id):
+                    raise SimulationStopPending("The previous graph writer is still active")
+            cls._graph_memory_enabled.pop(simulation_id, None)
+            state.graph_sync.verifying = True
+            state.graph_sync.replaying = True
+            state.runner_status = RunnerStatus.STOPPING
+            state.error = None
+            state.completed_at = None
+            try:
+                cls._save_run_state(state)
+                cls._sync_simulation_status(simulation_id, RunnerStatus.STOPPING)
+                response = state.to_dict()
+                threading.Thread(
+                    target=cls._resume_graph_worker, args=(state, client), daemon=True,
+                    name=f"graph-sync-{simulation_id}",
+                ).start()
+                return response
+            except Exception:
+                state.graph_sync.replaying = False
+                state.runner_status = RunnerStatus.FAILED
+                state.error = "Could not start graph synchronization"
+                cls._save_run_state(state)
+                cls._sync_simulation_status(simulation_id, state.runner_status, state.error)
+                raise
+        finally:
+            lock.release()
+
+    @classmethod
+    def _resume_graph_worker(cls, state, client):
+        error = None
+        try:
+            reconcile(Path(cls.RUN_STATE_DIR) / state.simulation_id, state, client, cls._save_run_state)
+        except Exception as exc:
+            logger.error("Graph reconciliation failed for %s (%s)", state.simulation_id, type(exc).__name__)
+            error = str(exc) if isinstance(exc, LocalGraphMemoryIncomplete) else (
+                "Graph synchronization failed. Check the graph service and original action logs."
+            )
+        with cls._finalization_lock(state.simulation_id):
+            state.graph_sync.replaying = False
+            state.graph_memory_incomplete = error is not None
+            state.runner_status = RunnerStatus.FAILED if error else RunnerStatus.COMPLETED
+            state.completed_at = datetime.now().isoformat()
+            state.error = error
+            cls._save_run_state(state)
+            cls._sync_simulation_status(state.simulation_id, state.runner_status, error)
+
+    @classmethod
     def stop_simulation(cls, simulation_id: str) -> SimulationRunState:
         """停止模拟"""
         with cls._finalization_lock(simulation_id):
             state = cls.get_run_state(simulation_id)
             if not state:
                 raise ValueError(f"模拟不存在: {simulation_id}")
+            if state.graph_sync and state.graph_sync.replaying:
+                raise SimulationStopPending("Graph synchronization is in progress")
             if state.runner_status == RunnerStatus.STOPPED:
                 return state
 

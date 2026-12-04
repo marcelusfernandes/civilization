@@ -102,6 +102,10 @@ export const getRunStatus = (simulationId) => {
   return service.get(`/api/simulation/${simulationId}/run-status`)
 }
 
+export const resumeGraphSync = (simulationId) => {
+  return service.post(`/api/simulation/${simulationId}/resume-graph-sync`)
+}
+
 /**
  * 获取模拟运行详细状态（包含最近动作）
  * @param {string} simulationId

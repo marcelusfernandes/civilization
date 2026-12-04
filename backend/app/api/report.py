@@ -243,7 +243,7 @@ def generate_report():
                             "success": False,
                             "error": (
                                 "Simulation graph memory is incomplete for this project. "
-                                "Reset or delete the graph before reporting."
+                                "Resume the failed simulation's graph synchronization before reporting."
                             ),
                             "recoverable": True,
                         }), 409

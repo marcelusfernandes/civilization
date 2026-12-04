@@ -16,6 +16,7 @@ from time import monotonic, sleep
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+import psutil
 import pytest
 
 from app.services.text_processor import TextProcessor
@@ -756,6 +757,10 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     assert retry.status_code == 409 and retry.json()["recoverable"] is True
     assert len(activity(south_graph)) == 2
 
+    # The FAILED status is published before the runner closes the OASIS
+    # interview subprocess. Let it finish before simulating a Flask restart.
+    failed_pid = status("sim_failed")["process_pid"]
+    wait_until(lambda: not psutil.pid_exists(failed_pid))
     restart()
     before_close = status("sim_north")
     stopped_orphan = backend.post("/api/simulation/stop", json={"simulation_id": "sim_north"})
@@ -766,6 +771,31 @@ def test_local_run_waits_for_activity_on_both_platforms(servers):
     retry = start("sim_failed", False, force=True)
     assert retry.status_code == 409 and retry.json()["recoverable"] is True
     assert report("sim_failed").status_code == 409
+    # Recover after restarting Flask and Graphiti. The failed simulation wrote
+    # only its Twitter action. The earlier, unrelated run must stay untouched.
+    before = status("sim_failed")
+    assert before["graph_sync"] == dict(total=2, committed=1, pending=1, writing=False, can_resume=True)
+    (state / "fail-activity-sim_failed-reddit").unlink()
+    pause = state / "pause-activity-sim_failed-reddit"
+    pause.touch()
+    resume = "/api/simulation/sim_failed/resume-graph-sync"
+    resumed = backend.post(resume)
+    assert resumed.status_code == 202, resumed.text
+    wait_until((state / "activity-reached-sim_failed-reddit").exists)
+    assert status("sim_failed")["runner_status"] == "stopping"
+    assert status("sim_failed")["graph_sync"]["writing"] is True
+    assert backend.post(resume).status_code == 409
+    assert report("sim_failed").status_code == 409
+    assert backend.post(f"/api/graph/project/{south}/reset").status_code == 409
+    pause.unlink()
+    wait_until(lambda: status("sim_failed")["runner_status"] != "stopping")
+    after = status("sim_failed")
+    assert after["runner_status"] == "completed", after["error"]
+    assert after["started_at"] == before["started_at"]
+    assert after["graph_sync"] == dict(total=2, committed=2, pending=0, writing=False, can_resume=False)
+    assert not after["graph_memory_incomplete"]
+    assert len(activity(south_graph)) == 3
+    assert backend.post(resume).status_code == 409
     assert backend.post(f"/api/graph/project/{south}/reset").status_code == 200
     assert episodes(south_graph) == []
     assert sorted(activity(north_graph), key=lambda row: row["uuid"]) == sorted(

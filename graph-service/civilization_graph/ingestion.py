@@ -169,6 +169,42 @@ async def _activity_digest(project: ProjectGraph, uuid: str) -> str | None:
     return None
 
 
+async def activity_status(project: ProjectGraph, payload: dict) -> dict:
+    """Read receipts only. Older writers generated the run UUID in memory."""
+    simulation_id = payload.get("simulation_id")
+    run_id = payload.get("run_id")
+    if (
+        set(payload) != {"simulation_id", "run_id"}
+        or not isinstance(simulation_id, str)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", simulation_id)
+        or (run_id is not None and (
+            not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id)
+        ))
+    ):
+        raise OperationError(400, "invalid_ingestion_payload")
+
+    prefix = f"Civilization simulation {simulation_id} run "
+    async with project_lock(project):
+        if not _checkpoint(await _marker(project))["complete"]:
+            raise OperationError(409, "document_ingestion_incomplete")
+        rows, _, _ = await project.graph.driver.execute_query(
+            "MATCH (e:Episodic {group_id: $group_id}) "
+            "WHERE e.activity_digest IS NOT NULL AND e.source_description STARTS WITH $prefix "
+            "RETURN e.source_description AS source, e.uuid AS uuid, e.activity_digest AS digest",
+            group_id=project.group_id, prefix=prefix + (run_id or ""),
+        )
+    receipts = {}
+    for row in rows:
+        match = re.fullmatch(r"([0-9a-f]{32}) on (twitter|reddit)", row["source"][len(prefix):])
+        if not match or (run_id and run_id != match[1]) or row["uuid"] in receipts:
+            raise OperationError(409, "activity_conflict")
+        run_id = match[1]
+        receipts[row["uuid"]] = row["digest"]
+    if not run_id:
+        raise OperationError(409, "unknown_activity_run")
+    return {"run_id": run_id, "receipts": receipts}
+
+
 async def append_activity(project: ProjectGraph, payload: dict) -> dict:
     if set(payload) != {"activity_id", "simulation_id", "run_id", "platform", "text", "reference_time"}:
         raise OperationError(400, "invalid_ingestion_payload")
@@ -229,4 +265,5 @@ OPERATIONS: dict[str, Operation] = {
     "status": status,
     "append": append,
     "append_activity": append_activity,
+    "activity_status": activity_status,
 }

@@ -93,7 +93,7 @@
       <div class="action-controls">
         <button 
           class="action-btn primary"
-          :disabled="phase !== 2 || isGeneratingReport"
+          :disabled="!canGenerateReport || isGeneratingReport"
           @click="handleNextStep"
         >
           <span v-if="isGeneratingReport" class="loading-spinner-small"></span>
@@ -101,6 +101,37 @@
           <span v-if="!isGeneratingReport" class="arrow-icon">→</span>
         </button>
       </div>
+    </div>
+
+    <div v-if="graphSync || runStatus.graph_memory_incomplete" class="graph-sync">
+      <div role="status">
+        <strong>{{ $t(graphSyncStatusKey) }}</strong>
+        <div v-if="graphSync && graphSync.pending != null">
+          {{ $t('step3.graphSyncProgress', graphSync) }}
+          <progress
+            v-if="graphSync.total > 0"
+            :aria-label="$t('step3.graphSyncLabel')"
+            :value="graphSync.committed"
+            :max="graphSync.total"
+          ></progress>
+        </div>
+      </div>
+      <p v-if="resumeError" role="alert">{{ resumeError }}</p>
+      <button
+        v-if="graphSync?.can_resume || isResuming"
+        type="button"
+        class="action-btn primary"
+        :disabled="isResuming || runStatus.runner_status === 'stopping'"
+        @click="handleResumeGraphSync"
+      >
+        {{ $t(isResuming ? 'step3.graphSyncResuming' : 'step3.graphSyncResume') }}
+      </button>
+    </div>
+    <div v-if="loadError" class="graph-sync">
+      <span role="alert">{{ loadError }}</span>
+      <button type="button" class="action-btn primary" @click="initializeRun()">
+        {{ $t('step3.retryRunStatus') }}
+      </button>
     </div>
 
     <!-- Main Content: Dual Timeline -->
@@ -291,11 +322,12 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   startSimulation,
-  stopSimulation,
+  resumeGraphSync,
   getRunStatus,
   getRunStatusDetail
 } from '../api/simulation'
 import { generateReport } from '../api/report'
+import { canGenerateSimulationReport, graphActivity, shouldStartSimulation } from './simulationRun.js'
 
 const { t } = useI18n()
 
@@ -312,22 +344,32 @@ const props = defineProps({
   systemLogs: Array
 })
 
-const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status'])
+const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status', 'graph-activity'])
 
 const router = useRouter()
 
 // State
 const isGeneratingReport = ref(false)
-const phase = ref(0) // 0: 未开始, 1: 运行中, 2: 已完成
-const isStarting = ref(false)
-const isStopping = ref(false)
-const startError = ref(null)
+const isResuming = ref(false)
+const resumeError = ref('')
+const loadError = ref('')
 const runStatus = ref({})
 const allActions = ref([]) // 所有动作（增量累积）
 const actionIds = ref(new Set()) // 用于去重的动作ID集合
 const scrollContainer = ref(null)
 
 // Computed
+const graphSync = computed(() => runStatus.value.graph_sync)
+const canGenerateReport = computed(() => !isResuming.value && canGenerateSimulationReport(runStatus.value))
+const graphSyncStatusKey = computed(() => {
+  const { runner_status, graph_memory_incomplete } = runStatus.value
+  if (runner_status === 'stopping' && graphSync.value?.pending === null) return 'step3.graphSyncVerifying'
+  if (runner_status === 'stopping') return 'step3.graphSyncFinalizing'
+  if (graph_memory_incomplete && runner_status === 'failed') return 'step3.graphSyncIncomplete'
+  if (canGenerateReport.value && graphSync.value?.pending === 0) return 'step3.graphSyncCompleted'
+  return 'step3.graphSyncLabel'
+})
+
 // 按时间顺序显示动作（最新的在最后面，即底部）
 const chronologicalActions = computed(() => {
   return allActions.value
@@ -366,32 +408,13 @@ const addLog = (msg) => {
   emit('add-log', msg)
 }
 
-// 重置所有状态（用于重新启动模拟）
-const resetAllState = () => {
-  phase.value = 0
-  runStatus.value = {}
-  allActions.value = []
-  actionIds.value = new Set()
-  prevTwitterRound.value = 0
-  prevRedditRound.value = 0
-  startError.value = null
-  isStarting.value = false
-  isStopping.value = false
-  stopPolling()  // 停止之前可能存在的轮询
-}
-
 // 启动模拟
-const doStartSimulation = async () => {
+const doStartSimulation = async (force) => {
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     return
   }
 
-  // 先重置所有状态，确保不会受到上一次模拟的影响
-  resetAllState()
-  
-  isStarting.value = true
-  startError.value = null
   addLog(t('log.startingDualSim'))
   emit('update-status', 'processing')
   
@@ -399,7 +422,7 @@ const doStartSimulation = async () => {
     const params = {
       simulation_id: props.simulationId,
       platform: 'parallel',
-      force: true,  // 强制重新开始
+      force,
       enable_graph_memory_update: props.enableGraphMemoryUpdate
     }
     
@@ -410,6 +433,7 @@ const doStartSimulation = async () => {
     
     const res = await startSimulation(params)
     
+    if (!mounted) return
     if (res.success && res.data) {
       addLog(t(res.data.graph_memory_update_enabled ? 'log.graphMemoryUpdateEnabled' : 'log.graphMemoryUpdateDisabled'))
       if (res.data.force_restarted) {
@@ -418,60 +442,48 @@ const doStartSimulation = async () => {
       addLog(t('log.engineStarted'))
       addLog(`  ├─ PID: ${res.data.process_pid || '-'}`)
       
-      phase.value = 1
-      runStatus.value = res.data
-      
-      startStatusPolling()
-      startDetailPolling()
+      applyRunStatus(res.data)
     } else {
-      startError.value = res.error || t('common.unknownError')
       addLog(t('log.startFailed', { error: res.error || t('common.unknownError') }))
       emit('update-status', 'error')
     }
   } catch (err) {
-    startError.value = err.message
     addLog(t('log.startException', { error: err.message }))
     emit('update-status', 'error')
-  } finally {
-    isStarting.value = false
   }
 }
 
-// 停止模拟
-const handleStopSimulation = async () => {
-  if (!props.simulationId) return
-  
-  isStopping.value = true
-  addLog(t('log.stoppingSim'))
-  
+const handleResumeGraphSync = async () => {
+  if (isResuming.value || !graphSync.value?.can_resume || runStatus.value.runner_status === 'stopping') return
+
+  isResuming.value = true
+  resumeError.value = ''
   try {
-    const res = await stopSimulation({ simulation_id: props.simulationId })
-    
-    if (res.success) {
-      addLog(t('log.simStoppedSuccess'))
-      phase.value = 2
-      stopPolling()
-      emit('update-status', 'completed')
-    } else {
-      addLog(t('log.stopFailed', { error: res.error || t('common.unknownError') }))
-    }
+    const res = await resumeGraphSync(props.simulationId)
+    if (!res.success || !res.data) throw new Error(res.error || t('common.unknownError'))
+    if (mounted) applyRunStatus(res.data)
   } catch (err) {
-    addLog(t('log.stopException', { error: err.message }))
+    if (!mounted) return
+    resumeError.value = t('step3.graphSyncResumeFailed', { error: err.message })
+    // A lost response may still have started a server-side resume.
+    await fetchRunStatus()
   } finally {
-    isStopping.value = false
+    isResuming.value = false
   }
 }
 
 // 轮询状态
 let statusTimer = null
 let detailTimer = null
+let mounted = false
+let statusRequestPending = false
 
 const startStatusPolling = () => {
-  statusTimer = setInterval(fetchRunStatus, 2000)
+  if (!statusTimer) statusTimer = setInterval(fetchRunStatus, 2000)
 }
 
 const startDetailPolling = () => {
-  detailTimer = setInterval(fetchRunStatusDetail, 3000)
+  if (!detailTimer) detailTimer = setInterval(fetchRunStatusDetail, 3000)
 }
 
 const stopPolling = () => {
@@ -489,73 +501,82 @@ const stopPolling = () => {
 const prevTwitterRound = ref(0)
 const prevRedditRound = ref(0)
 
+const activeRunStatuses = ['starting', 'running', 'paused', 'stopping']
+
+const applyRunStatus = (data) => {
+  const previousStatus = runStatus.value.runner_status
+  runStatus.value = data
+  emit('graph-activity', graphActivity(data))
+
+  // 分别检测各平台的轮次变化并输出日志
+  if (data.twitter_current_round > prevTwitterRound.value) {
+    addLog(`[Plaza] R${data.twitter_current_round}/${data.total_rounds} | T:${data.twitter_simulated_hours || 0}h | A:${data.twitter_actions_count}`)
+    prevTwitterRound.value = data.twitter_current_round
+  }
+
+  if (data.reddit_current_round > prevRedditRound.value) {
+    addLog(`[Community] R${data.reddit_current_round}/${data.total_rounds} | T:${data.reddit_simulated_hours || 0}h | A:${data.reddit_actions_count}`)
+    prevRedditRound.value = data.reddit_current_round
+  }
+
+  const { runner_status: status, graph_memory_incomplete: incomplete } = data
+  if (activeRunStatuses.includes(status)) {
+    resumeError.value = ''
+    emit('update-status', 'processing')
+    startStatusPolling()
+    startDetailPolling()
+    return
+  }
+
+  stopPolling()
+  if (status === 'failed' || incomplete) {
+    if (status !== previousStatus) addLog(t('log.simFailed') + (data.error ? ': ' + data.error : ''))
+    emit('update-status', 'error')
+  } else if (status === 'completed' || status === 'stopped') {
+    resumeError.value = ''
+    if (status !== previousStatus) addLog(t('log.simCompleted'))
+    emit('update-status', 'completed')
+  }
+
+  if (status !== previousStatus) void fetchRunStatusDetail()
+}
+
 const fetchRunStatus = async () => {
-  if (!props.simulationId) return
-  
+  if (!props.simulationId || statusRequestPending) return
+  statusRequestPending = true
   try {
     const res = await getRunStatus(props.simulationId)
-    
-    if (res.success && res.data) {
-      const data = res.data
-      
-      runStatus.value = data
-      
-      // 分别检测各平台的轮次变化并输出日志
-      if (data.twitter_current_round > prevTwitterRound.value) {
-        addLog(`[Plaza] R${data.twitter_current_round}/${data.total_rounds} | T:${data.twitter_simulated_hours || 0}h | A:${data.twitter_actions_count}`)
-        prevTwitterRound.value = data.twitter_current_round
-      }
-      
-      if (data.reddit_current_round > prevRedditRound.value) {
-        addLog(`[Community] R${data.reddit_current_round}/${data.total_rounds} | T:${data.reddit_simulated_hours || 0}h | A:${data.reddit_actions_count}`)
-        prevRedditRound.value = data.reddit_current_round
-      }
-      
-      // 检测模拟是否已完成（通过 runner_status 或平台完成状态判断）
-      const isCompleted = data.runner_status === 'completed' || data.runner_status === 'stopped'
-      const isFailed = data.runner_status === 'failed'
-      
-      // runner_status is authoritative because the backend only publishes a
-      // terminal state after graph memory writes has completed.
-      if (isFailed) {
-        addLog(t('log.simFailed') + (data.error ? `: ${data.error}` : ''))
-        phase.value = 2
-        stopPolling()
-        emit('update-status', 'error')
-      } else if (isCompleted) {
-        addLog(t('log.simCompleted'))
-        phase.value = 2
-        stopPolling()
-        emit('update-status', 'completed')
-      }
-    }
+    if (mounted && res.success && res.data) applyRunStatus(res.data)
   } catch (err) {
     console.warn('获取运行状态失败:', err)
+  } finally {
+    statusRequestPending = false
   }
 }
 
-// 检查所有启用的平台是否已完成
-const checkPlatformsCompleted = (data) => {
-  // 如果没有任何平台数据，返回 false
-  if (!data) return false
-  
-  // 检查各平台的完成状态
-  const twitterCompleted = data.twitter_completed === true
-  const redditCompleted = data.reddit_completed === true
-  
-  // 如果至少有一个平台完成了，检查是否所有启用的平台都完成了
-  // 通过 actions_count 判断平台是否被启用（如果 count > 0 或 running 曾为 true）
-  const twitterEnabled = (data.twitter_actions_count > 0) || data.twitter_running || twitterCompleted
-  const redditEnabled = (data.reddit_actions_count > 0) || data.reddit_running || redditCompleted
-  
-  // 如果没有任何平台被启用，返回 false
-  if (!twitterEnabled && !redditEnabled) return false
-  
-  // 检查所有启用的平台是否都已完成
-  if (twitterEnabled && !twitterCompleted) return false
-  if (redditEnabled && !redditCompleted) return false
-  
-  return true
+const initializeRun = async () => {
+  if (!props.simulationId) return
+  loadError.value = ''
+  try {
+    const res = await getRunStatus(props.simulationId)
+    if (!mounted) return
+    if (!res.success || !res.data) throw new Error(res.error || t('common.unknownError'))
+
+    const { startSimulationRequested, ...historyState } = window.history.state || {}
+    if (startSimulationRequested) window.history.replaceState(historyState, '')
+    const status = res.data.runner_status
+    if (shouldStartSimulation(res.data, startSimulationRequested)) {
+      await doStartSimulation(status !== 'idle')
+      return
+    }
+
+    applyRunStatus(res.data)
+    if (activeRunStatuses.includes(status)) void fetchRunStatusDetail()
+  } catch (err) {
+    if (!mounted) return
+    loadError.value = t('step3.runStatusFailed', { error: err.message })
+    emit('update-status', 'error')
+  }
 }
 
 const fetchRunStatusDetail = async () => {
@@ -564,7 +585,7 @@ const fetchRunStatusDetail = async () => {
   try {
     const res = await getRunStatusDetail(props.simulationId)
     
-    if (res.success && res.data) {
+    if (mounted && res.success && res.data) {
       // 使用 all_actions 获取完整的动作列表
       const serverActions = res.data.all_actions || []
       
@@ -653,6 +674,7 @@ const handleNextStep = async () => {
     return
   }
   
+  if (!canGenerateReport.value) return
   isGeneratingReport.value = true
   addLog(t('log.startingReportGen'))
   
@@ -689,13 +711,13 @@ watch(() => props.systemLogs?.length, () => {
 })
 
 onMounted(() => {
+  mounted = true
   addLog(t('log.step3Init'))
-  if (props.simulationId) {
-    doStartSimulation()
-  }
+  void initializeRun()
 })
 
 onUnmounted(() => {
+  mounted = false
   stopPolling()
 })
 </script>
@@ -708,6 +730,30 @@ onUnmounted(() => {
   background: #FFFFFF;
   font-family: 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
   overflow: hidden;
+}
+
+.graph-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 24px;
+  border-bottom: 1px solid #EAEAEA;
+  font-size: 13px;
+  color: #333;
+}
+
+.graph-sync progress {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+  accent-color: #1A936F;
+}
+
+.graph-sync p {
+  margin: 0;
+  color: #A12626;
+  overflow-wrap: anywhere;
 }
 
 /* --- Control Bar --- */
