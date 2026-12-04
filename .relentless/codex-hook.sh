@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# relentless:owned
+# Maintained by Civilization for Git Bash and native Windows jq.
 # Codex project-hook shim, called from .codex/hooks.json.
 # codex-cli 0.165 does not run plugin-bundled hooks, so this repo registers the
 # Relentless guards itself and this shim runs the installed plugin's copy.
@@ -35,4 +35,13 @@ if [[ -z "$root" ]]; then
   echo "[relentless] codex-hook: plugin not found (set RELENTLESS_ROOT); ${name} did not run" >&2
   exit 0
 fi
-exec bash "${root}/hooks/scripts/${name}.sh"
+# Codex may have started before WinGet added jq to PATH. Keep native jq's
+# CRLF out of the role and path comparisons made by the plugin scripts.
+if [[ "$OSTYPE" == msys* ]]; then
+  if ! command -v jq >/dev/null && [[ -x "$HOME/AppData/Local/Microsoft/WinGet/Links/jq.exe" ]]; then
+    export PATH="$HOME/AppData/Local/Microsoft/WinGet/Links:$PATH"
+  fi
+  jq() { command jq --binary "$@"; }
+  export -f jq
+fi
+exec "$BASH" "${root}/hooks/scripts/${name}.sh"

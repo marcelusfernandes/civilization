@@ -65,3 +65,11 @@ the current head commit. Record the verdict with `apply-review-verdict.sh`.
 After approval, run `merge-if-ready.sh` and let Relentless verify the commit
 and checks. A new commit requires another review. Use the `merge:human` issue
 label to require a manual merge for one change.
+
+## Local Relentless setup
+
+In a new clone, install the Relentless plugin and jq, then run
+`git config --local core.hooksPath .relentless/githooks`. Trust this checkout
+in Codex and approve the two project hooks with `/hooks`. On Windows use Git
+Bash. The project shim and Git hooks handle native jq output and its WinGet
+location. Preserve those adjustments when refreshing the plugin templates.
