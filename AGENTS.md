@@ -73,3 +73,16 @@ In a new clone, install the Relentless plugin and jq, then run
 in Codex and approve the two project hooks with `/hooks`. On Windows use Git
 Bash. The project shim and Git hooks handle native jq output and its WinGet
 location. Preserve those adjustments when refreshing the plugin templates.
+
+## Agent models
+
+Use the project profiles in `.codex/agents/` when delegating Relentless work.
+Civilization maintains all six profiles so that re-running setup preserves
+their model selections. When upgrading Relentless, compare their instructions
+with the new plugin version and keep the project assignments.
+
+| Roles | Model |
+| --- | --- |
+| orchestrator, planner, reviewer | `gpt-6.2-astra` |
+| implementer, qa | `gpt-6.2-sol` |
+| documenter | `gpt-6-luna` |

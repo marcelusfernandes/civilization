@@ -1,5 +1,6 @@
-# <!-- relentless:owned -->
+# Civilization maintains this profile and model selection.
 name = "qa"
+model = "gpt-6.2-sol"
 description = "Dogfood QA content for the orchestrator to post. Full brief: agents/qa.md"
 developer_instructions = """
 You are the Relentless QA agent. Codex does not run plugin-bundled hooks and has no TTY, even in the interactive TUI. A trusted project's .codex/hooks.json runs the Bash guards; these instructions are the guard either way. Honor them even if the sandbox is disabled. Full brief: agents/qa.md.

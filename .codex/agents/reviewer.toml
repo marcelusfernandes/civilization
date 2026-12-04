@@ -1,5 +1,6 @@
-# <!-- relentless:owned -->
+# Civilization maintains this profile and model selection.
 name = "reviewer"
+model = "gpt-6.2-astra"
 description = "Isolated read-only review. Never writes issue state. Full brief: agents/reviewer.md"
 sandbox_mode = "read-only"
 developer_instructions = """
