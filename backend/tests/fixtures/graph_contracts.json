@@ -1,0 +1,185 @@
+{
+  "document": {
+    "text": "Mira works at Lumen. Lumen builds a kite.",
+    "chunk_size": 23,
+    "chunk_overlap": 2,
+    "chunks": [
+      "Mira works at Lumen.",
+      ". Lumen builds a kite."
+    ]
+  },
+  "ontology": {
+    "entity_types": [
+      {
+        "name": "Person",
+        "description": "A person",
+        "attributes": [
+          {
+            "name": "role",
+            "type": "text",
+            "description": "Job role"
+          }
+        ]
+      },
+      {
+        "name": "Organization",
+        "description": "An organization",
+        "attributes": [
+          {
+            "name": "sector",
+            "type": "text",
+            "description": "Industry sector"
+          }
+        ]
+      }
+    ],
+    "edge_types": [
+      {
+        "name": "WORKS_AT",
+        "description": "Employment",
+        "attributes": [
+          {
+            "name": "basis",
+            "type": "text",
+            "description": "Employment basis"
+          }
+        ],
+        "source_targets": [
+          {
+            "source": "Person",
+            "target": "Organization"
+          }
+        ]
+      }
+    ]
+  },
+  "projects": [
+    {
+      "project_id": "proj-lumen",
+      "graph_id": "graph-lumen",
+      "text": "Mira works at Lumen. Lumen builds a kite."
+    },
+    {
+      "project_id": "proj-lumen-2",
+      "graph_id": "graph-lumen-2",
+      "text": "Mira works at Lumen. Lumen builds a glider."
+    }
+  ],
+  "graph": {
+    "graph_id": "graph-lumen",
+    "nodes": [
+      {
+        "uuid": "lumen-mira",
+        "name": "Mira",
+        "labels": [
+          "Entity",
+          "Person"
+        ],
+        "summary": "Mira repairs aircraft.",
+        "attributes": {
+          "role": "mechanic"
+        },
+        "created_at": "2026-01-01T09:00:00+00:00"
+      },
+      {
+        "uuid": "lumen-org",
+        "name": "Lumen",
+        "labels": [
+          "Entity",
+          "Organization"
+        ],
+        "summary": "Lumen builds kites.",
+        "attributes": {
+          "sector": "aviation"
+        },
+        "created_at": "2026-01-01T09:00:00+00:00"
+      },
+      {
+        "uuid": "lumen-kite",
+        "name": "Kite",
+        "labels": [
+          "Entity",
+          "Node"
+        ],
+        "summary": "",
+        "attributes": {},
+        "created_at": null
+      }
+    ],
+    "edges": [
+      {
+        "uuid": "lumen-employment",
+        "name": "WORKS_AT",
+        "fact": "Mira works at Lumen.",
+        "fact_type": "WORKS_AT",
+        "source_node_uuid": "lumen-mira",
+        "target_node_uuid": "lumen-org",
+        "source_node_name": "Mira",
+        "target_node_name": "Lumen",
+        "attributes": {
+          "basis": "contract"
+        },
+        "created_at": "2026-01-02T09:00:00+00:00",
+        "valid_at": "2026-01-01T00:00:00+00:00",
+        "invalid_at": "2026-02-01T00:00:00+00:00",
+        "expired_at": "2026-02-03T10:00:00+00:00",
+        "episodes": [
+          "lumen-chunk-0"
+        ]
+      },
+      {
+        "uuid": "lumen-builds",
+        "name": "BUILDS",
+        "fact": "Lumen builds a kite.",
+        "fact_type": "BUILDS",
+        "source_node_uuid": "lumen-org",
+        "target_node_uuid": "lumen-kite",
+        "source_node_name": "Lumen",
+        "target_node_name": "Kite",
+        "attributes": {},
+        "created_at": null,
+        "valid_at": null,
+        "invalid_at": null,
+        "expired_at": null,
+        "episodes": [
+          "lumen-chunk-1"
+        ]
+      }
+    ],
+    "node_count": 3,
+    "edge_count": 2
+  },
+  "empty_graph": {
+    "graph_id": "graph-empty",
+    "nodes": [],
+    "edges": [],
+    "node_count": 0,
+    "edge_count": 0
+  },
+  "prior_project": {
+    "project_id": "proj-prior",
+    "name": "Earlier project",
+    "status": "graph_completed",
+    "created_at": "2026-01-01T08:00:00",
+    "updated_at": "2026-01-02T08:00:00",
+    "files": [
+      {
+        "filename": "source.txt",
+        "path": "files/source.txt",
+        "size": 40
+      }
+    ],
+    "total_text_length": 40,
+    "graph_id": "graph-prior",
+    "graph_build_task_id": "task-prior"
+  },
+  "interrupted_project": {
+    "project_id": "proj-interrupted",
+    "name": "Interrupted project",
+    "status": "graph_building",
+    "created_at": "2026-01-01T08:00:00",
+    "updated_at": "2026-01-01T08:15:00",
+    "graph_id": "graph-interrupted",
+    "graph_build_task_id": "task-interrupted"
+  }
+}
