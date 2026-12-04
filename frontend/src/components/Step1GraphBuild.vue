@@ -21,11 +21,19 @@
             {{ $t('step1.ontologyDesc') }}
           </p>
 
+          <details v-if="projectData?.source_type === 'text' && projectData.source_text" class="project-source">
+            <summary>{{ $t('step1.savedSourceText') }}</summary>
+            <p class="project-source-text">{{ projectData.source_text }}</p>
+            <p><strong>{{ $t('home.simulationPrompt') }}</strong></p>
+            <p class="project-source-text">{{ projectData.simulation_requirement }}</p>
+          </details>
+
           <!-- Loading / Progress -->
           <div v-if="currentPhase === 0 && ontologyProgress" class="progress-section">
             <div class="spinner-sm"></div>
-            <span>{{ ontologyProgress.message || $t('step1.analyzingDocs') }}</span>
+            <span>{{ ontologyProgress.message }}</span>
           </div>
+          <p v-if="ontologyError" class="description" role="alert">{{ ontologyError }}</p>
 
           <!-- Detail Overlay -->
           <div v-if="selectedOntologyItem" class="ontology-detail-overlay">
@@ -205,6 +213,7 @@ const props = defineProps({
   currentPhase: { type: Number, default: 0 },
   projectData: Object,
   ontologyProgress: Object,
+  ontologyError: String,
   buildProgress: Object,
   buildError: String,
   graphData: Object,
@@ -369,6 +378,23 @@ watch(() => props.systemLogs.length, () => {
   color: #666;
   line-height: 1.5;
   margin-bottom: 16px;
+}
+
+.project-source {
+  margin-bottom: 16px;
+  font-size: 0.875rem;
+}
+
+.project-source summary {
+  cursor: pointer;
+}
+
+.project-source-text {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 8px 0 12px;
 }
 
 /* Step 01 Tags */

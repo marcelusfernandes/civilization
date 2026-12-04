@@ -2,15 +2,15 @@
 
 [English](README.md) · [中文](README-ZH.md) · [License](LICENSE)
 
-Civilization simulates how people and organizations might respond to a change. Upload a PDF, Markdown or text file, then describe the scenario you want to explore.
+Civilization simulates how people and organizations might respond to a change. On the home page, choose **Upload files** for PDF, Markdown or plain text, or choose **Paste text** to enter a passage directly. Describe what you want to explore in **Simulation Requirement**, then select **Start Engine**. When you reopen a project created from text, expand **Pasted source context** in the ontology step to review the passage and the requirement.
 
-For example, upload a proposed fare change and ask *How would commuters, transit operators and local businesses respond during the first 48 hours?* Compare what the simulated agents post, read the report and interview individual agents. The results describe a possible scenario and depend on the source material and model.
+For example, supply a proposed fare change and ask *How would commuters, transit operators and local businesses respond during the first 48 hours?* Compare what the simulated agents post, read the report and interview individual agents. The results describe a possible scenario and depend on the source material and model.
 
 ![Civilization home screen with the simulation setup form](static/image/civilization-en.png)
 
 ## How a simulation works
 
-1. The language model defines the types of entities and relationships to extract. Graphiti builds a knowledge graph from the uploaded text and stores it in Neo4j.
+1. The language model defines the types of entities and relationships to extract. Graphiti builds a knowledge graph from the source text and stores it in Neo4j.
 2. Civilization uses the graph to generate agent profiles, initial posts and a schedule.
 3. [OASIS](https://github.com/camel-ai/oasis) runs simulated Twitter and Reddit environments. The enabled-by-default setting beside the round limit saves successful actions to the project graph so the report can retrieve them. Turn it off to run without adding this run’s actions to the graph.
 4. The report agent searches the graph and can interview participants to write a report.
@@ -37,7 +37,7 @@ In PowerShell, use `if (-not (Test-Path .env)) { Copy-Item .env.example .env }` 
 | `LLM_MODEL_NAME` | Model identifier supported by that endpoint |
 | `LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL`, `LLM_BOOST_MODEL_NAME` | Optional second provider for the Reddit side of parallel runs. Leave all three commented out to use the main provider for both platforms. |
 
-Neo4j stores the graph locally. The application uses its chat model for ontology, simulation and reports. Graphiti uses separately configured generation and embedding endpoints, which may be hosted externally. Uploaded text and simulated activity can be sent to those model services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
+Neo4j stores the graph locally. The application uses its chat model for ontology, simulation and reports. Graphiti uses separately configured generation and embedding endpoints, which may be hosted externally. Source text and simulated activity can be sent to those model services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
 
 Start Neo4j and the private graph service using the [native setup instructions](docs/graph/private-runtime.md#native-development).
 

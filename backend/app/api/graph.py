@@ -10,6 +10,7 @@ import threading
 from uuid import uuid4
 from contextlib import ExitStack, nullcontext
 from flask import current_app, request, jsonify
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from . import graph_bp
 from ..config import Config
@@ -192,10 +193,10 @@ def get_project(project_id: str):
             "error": t('api.projectNotFound', id=project_id)
         }), 404
 
-    return jsonify({
-        "success": True,
-        "data": {**project.to_dict(), "legacy_recovery": is_legacy_project(project)}
-    })
+    data = {**project.to_dict(), "legacy_recovery": is_legacy_project(project)}
+    if project.source_type == "text":
+        data["source_text"] = ProjectManager.get_extracted_text(project_id)
+    return jsonify({"success": True, "data": data})
 
 
 @graph_bp.route('/project/list', methods=['GET'])
@@ -414,12 +415,14 @@ def _reset_project_impl(project_id: str):
 @graph_bp.route('/ontology/generate', methods=['POST'])
 def generate_ontology():
     """
-    接口1：上传文件，分析生成本体定义
+    接口1：分析上传文件或粘贴文本，生成本体定义
     
     请求方式：multipart/form-data
     
     参数：
-        files: 上传的文件（PDF/MD/TXT），可多个
+        source_type: upload（默认）或 text
+        files: 上传的文件（PDF/MD/TXT），可多个（upload 模式）
+        source_text: 粘贴的文本（text 模式）
         simulation_requirement: 模拟需求描述（必填）
         project_name: 项目名称（可选）
         additional_context: 额外说明（可选）
@@ -447,58 +450,72 @@ def generate_ontology():
         simulation_requirement = request.form.get('simulation_requirement', '')
         project_name = request.form.get('project_name', 'Unnamed Project')
         additional_context = request.form.get('additional_context', '')
+        source_type = request.form.get('source_type', 'upload')
         
         logger.debug(f"项目名称: {project_name}")
         logger.debug(f"模拟需求: {simulation_requirement[:100]}...")
         
-        if not simulation_requirement:
+        if not simulation_requirement.strip():
             return jsonify({
                 "success": False,
                 "error": t('api.requireSimulationRequirement')
             }), 400
-        
-        # 获取上传的文件
-        uploaded_files = request.files.getlist('files')
-        if not uploaded_files or all(not f.filename for f in uploaded_files):
+
+        if source_type not in ('upload', 'text'):
             return jsonify({
                 "success": False,
-                "error": t('api.requireFileUpload')
+                "error": t('api.invalidGraphSourceType')
             }), 400
+
+        if source_type == 'text':
+            # Use the same line endings in the stored text and in both graph phases.
+            source_text = request.form.get('source_text', '').replace('\r\n', '\n').replace('\r', '\n')
+            if not source_text.strip():
+                return jsonify({
+                    "success": False,
+                    "error": t('api.requireSourceText')
+                }), 400
+        else:
+            uploaded_files = request.files.getlist('files')
+            if not uploaded_files or all(not f.filename for f in uploaded_files):
+                return jsonify({
+                    "success": False,
+                    "error": t('api.requireFileUpload')
+                }), 400
         
         # 创建项目
         project = ProjectManager.create_project(name=project_name)
         project.simulation_requirement = simulation_requirement
+        project.source_type = source_type
         logger.info(f"创建项目: {project.project_id}")
         
         # 保存文件并提取文本
-        document_texts = []
-        all_text = ""
-        
-        for file in uploaded_files:
-            if file and file.filename and allowed_file(file.filename):
-                # 保存文件到项目目录
-                file_info = ProjectManager.save_file_to_project(
-                    project.project_id, 
-                    file, 
-                    file.filename
-                )
+        if source_type == 'text':
+            document_texts = [source_text]
+            all_text = source_text
+        else:
+            document_texts = []
+            all_text = ""
+            for file in uploaded_files:
+                if not file or not allowed_file(file.filename):
+                    continue
+                file_info = ProjectManager.save_file_to_project(project.project_id, file, file.filename)
                 project.files.append({
                     "filename": file_info["original_filename"],
-                    "size": file_info["size"]
+                    "size": file_info["size"],
                 })
-                
-                # 提取文本
+
                 text = FileParser.extract_text(file_info["path"])
                 text = TextProcessor.preprocess_text(text)
                 document_texts.append(text)
                 all_text += f"\n\n=== {file_info['original_filename']} ===\n{text}"
-        
-        if not document_texts:
-            ProjectManager.delete_project(project.project_id)
-            return jsonify({
-                "success": False,
-                "error": t('api.noDocProcessed')
-            }), 400
+
+            if not document_texts:
+                ProjectManager.delete_project(project.project_id)
+                return jsonify({
+                    "success": False,
+                    "error": t('api.noDocProcessed')
+                }), 400
         
         # 保存提取的文本
         project.total_text_length = len(all_text)
@@ -528,18 +545,22 @@ def generate_ontology():
         ProjectManager.save_project(project)
         logger.info(f"=== 本体生成完成 === 项目ID: {project.project_id}")
         
-        return jsonify({
-            "success": True,
-            "data": {
-                "project_id": project.project_id,
-                "project_name": project.name,
-                "ontology": project.ontology,
-                "analysis_summary": project.analysis_summary,
-                "files": project.files,
-                "total_text_length": project.total_text_length
-            }
-        })
-        
+        data = {
+            "project_id": project.project_id,
+            "project_name": project.name,
+            "ontology": project.ontology,
+            "analysis_summary": project.analysis_summary,
+            "files": project.files,
+            "total_text_length": project.total_text_length,
+            "simulation_requirement": project.simulation_requirement,
+            "source_type": project.source_type,
+        }
+        if source_type == 'text':
+            data["source_text"] = source_text
+        return jsonify({"success": True, "data": data})
+
+    except RequestEntityTooLarge:
+        return jsonify({"success": False, "error": t('api.graphSourceTooLarge')}), 413
     except Exception as error:
         provider_status = getattr(error, "status_code", None)
         request_id = getattr(error, "request_id", None)

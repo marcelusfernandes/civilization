@@ -1,8 +1,8 @@
 import service from './index'
 
 /**
- * 生成本体（上传文档和模拟需求）
- * @param {Object} data - 包含files, simulation_requirement, project_name等
+ * 生成本体（源资料和模拟需求）
+ * @param {FormData} formData - simulation_requirement 及选中的 files 或 source_text
  * @returns {Promise}
  */
 export function generateOntology(formData) {

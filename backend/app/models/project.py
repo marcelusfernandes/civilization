@@ -58,6 +58,7 @@ class Project:
     error: Optional[str] = None
     graph_provider: Optional[str] = None
     recovered_from_project_id: Optional[str] = None
+    source_type: str = "upload"
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -80,6 +81,7 @@ class Project:
             "chunk_overlap": self.chunk_overlap,
             "graph_provider": self.graph_provider,
             "recovered_from_project_id": self.recovered_from_project_id,
+            "source_type": self.source_type,
             "error": self.error
         }
     
@@ -110,6 +112,7 @@ class Project:
             error=data.get('error'),
             graph_provider=data.get('graph_provider'),
             recovered_from_project_id=data.get('recovered_from_project_id'),
+            source_type=data.get('source_type', 'upload'),
         )
 
 

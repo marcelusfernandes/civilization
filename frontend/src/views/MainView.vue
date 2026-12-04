@@ -60,6 +60,7 @@
           :currentPhase="currentPhase"
           :projectData="projectData"
           :ontologyProgress="ontologyProgress"
+          :ontologyError="currentPhase <= 0 ? error : ''"
           :buildProgress="buildProgress"
           :buildError="currentPhase === 1 ? error : ''"
           @retry-build="startBuildGraph"
@@ -198,22 +199,18 @@ const initProject = async () => {
 }
 
 const handleNewProject = async () => {
-  const pending = getPendingUpload()
-  if (!pending.isPending || pending.files.length === 0) {
-    error.value = 'No pending files found.'
-    addLog('Error: No pending files found for new project.')
+  const formData = getPendingUpload()
+  if (!formData) {
+    error.value = t('step1.noPendingSource')
+    addLog(error.value)
     return
   }
   
   try {
     loading.value = true
     currentPhase.value = 0
-    ontologyProgress.value = { message: t('step1.analyzingDocs') }
-    addLog(t('step1.analyzingDocs'))
-    
-    const formData = new FormData()
-    pending.files.forEach(f => formData.append('files', f))
-    formData.append('simulation_requirement', pending.simulationRequirement)
+    ontologyProgress.value = { message: t('step1.analyzingSource') }
+    addLog(t('step1.analyzingSource'))
     
     const res = await generateOntology(formData)
     if (res.success) {
@@ -233,6 +230,7 @@ const handleNewProject = async () => {
     error.value = err.message
     addLog(`Exception in handleNewProject: ${err.message}`)
   } finally {
+    ontologyProgress.value = null
     loading.value = false
   }
 }
