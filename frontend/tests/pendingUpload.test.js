@@ -23,6 +23,12 @@ test('switching source modes keeps the requirement and submits only the selected
   assert.equal(pending.get('source_text'), sourceText)
   assert.equal(pending.has('files'), false)
 
+  setPendingUpload({ ...draft, sourceType: 'prompt' })
+  assert.deepEqual([...getPendingUpload().entries()], [
+    ['source_type', 'prompt'],
+    ['simulation_requirement', simulationRequirement]
+  ])
+
   clearPendingUpload()
   assert.equal(getPendingUpload(), null)
 })

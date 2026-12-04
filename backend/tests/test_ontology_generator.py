@@ -77,3 +77,16 @@ def test_ontology_generation_does_not_cap_structured_output_tokens():
     assert result["analysis_summary"] == "ok"
     assert llm.calls[0]["max_tokens"] is None
     assert llm.calls[0]["max_attempts"] == 2
+    assert "eligible entities within the simulation" not in llm.calls[0]["messages"][0]["content"]
+
+
+def test_ontology_of_a_hypothetical_scenario_accepts_fictional_actors():
+    llm = RecordingLLMClient()
+
+    OntologyGenerator(llm_client=llm).generate(
+        document_texts=["A fictional neighborhood association opens a library."],
+        simulation_requirement="Simulate the public discussion.",
+        hypothetical=True,
+    )
+
+    assert "eligible entities within the simulation" in llm.calls[0]["messages"][0]["content"]

@@ -7,7 +7,7 @@ export function setPendingUpload({ sourceType, files, sourceText, simulationRequ
   formData.set('simulation_requirement', simulationRequirement)
   if (sourceType === 'text') {
     formData.set('source_text', sourceText)
-  } else {
+  } else if (sourceType === 'upload') {
     files.forEach(file => formData.append('files', file))
   }
   pendingUpload = formData

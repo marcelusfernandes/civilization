@@ -138,6 +138,10 @@
                     <input v-model="sourceType" type="radio" name="source-type" value="text">
                     {{ $t('home.sourcePaste') }}
                   </label>
+                  <label>
+                    <input v-model="sourceType" type="radio" name="source-type" value="prompt">
+                    {{ $t('home.sourcePrompt') }}
+                  </label>
                 </div>
               </fieldset>
 
@@ -190,7 +194,7 @@
                   @click.stop="triggerFileInput"
                 >{{ $t('home.browseFiles') }}</button>
               </div>
-              <div v-else class="input-wrapper">
+              <div v-else-if="sourceType === 'text'" class="input-wrapper">
                 <textarea
                   v-model="sourceText"
                   class="code-input"
@@ -203,6 +207,7 @@
                   :disabled="loading"
                 ></textarea>
               </div>
+              <p v-else class="source-hint">{{ $t('home.sourcePromptHint') }}</p>
             </div>
 
             <!-- 分割线 -->
@@ -271,7 +276,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { listLegacyProjects } from '../api/graph'
 import { useRouter } from 'vue-router'
-import { setPendingUpload } from '../store/pendingUpload'
+import { getPendingUpload, setPendingUpload } from '../store/pendingUpload'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 
@@ -288,10 +293,11 @@ onMounted(async () => {
   }
 })
 
-const sourceType = ref('upload')
-const sourceText = ref('')
-const simulationRequirement = ref('')
-const files = ref([])
+const draft = getPendingUpload()
+const sourceType = ref(draft?.get('source_type') ?? 'upload')
+const sourceText = ref(draft?.get('source_text') ?? '')
+const simulationRequirement = ref(draft?.get('simulation_requirement') ?? '')
+const files = ref(draft?.getAll('files') ?? [])
 
 // 状态
 const loading = ref(false)
@@ -806,6 +812,13 @@ const startSimulation = async () => {
 .source-choices input {
   margin: 0;
   accent-color: var(--black);
+}
+
+.source-hint {
+  color: #555;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  margin: 0;
 }
 
 .upload-zone {

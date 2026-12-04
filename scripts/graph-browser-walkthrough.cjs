@@ -36,6 +36,48 @@ async function until(check) {
   }
   throw new Error('Timed out waiting for fixture state')
 }
+
+async function verifyScenarioRecovery(page, strings) {
+  const objective = page.getByRole('textbox', { name: strings.home.simulationPrompt })
+  const scenarioMode = page.getByRole('radio', { name: strings.home.sourcePrompt })
+  const start = page.getByRole('button', { name: strings.home.startEngine })
+  await scenarioMode.check()
+  assert.equal(await page.locator('input[type=file]').count(), 0)
+  assert.equal(await page.getByRole('textbox').count(), 1)
+  await objective.fill(' ')
+  await start.click()
+  await page.getByRole('alert').filter({ hasText: strings.api.requireSimulationRequirement }).waitFor()
+
+  await objective.fill(question)
+  const failOnce = path.join(state, 'fail-next-scenario')
+  fs.writeFileSync(failOnce, '')
+  await start.click()
+  const error = page.getByRole('alert').filter({ hasText: strings.api.scenarioGenerationFailed })
+  await error.waitFor()
+  await page.getByText(question, { exact: true }).waitFor()
+  await page.getByRole('link', { name: strings.step1.editSimulationRequirement }).click()
+  assert.equal(await objective.inputValue(), question)
+  assert.equal(await scenarioMode.isChecked(), true)
+
+  fs.writeFileSync(failOnce, '')
+  await start.click()
+  await error.waitFor()
+  await page.getByRole('button', { name: strings.step1.retryScenario }).click()
+  const assumptions = page.locator('details').filter({ hasText: strings.step1.generatedScenario })
+  await assumptions.waitFor()
+  assert.equal(await assumptions.getAttribute('open'), '')
+  const source = await assumptions.locator('.project-source-text').first().textContent()
+  assert.ok(source.includes('Ada Example'))
+  await assumptions.getByText(question, { exact: true }).waitFor()
+  const setup = page.getByRole('button', { name: strings.step1.enterEnvSetup })
+  await until(() => setup.isEnabled())
+  await page.waitForURL('**/process/proj_*')
+  await page.reload()
+  await assumptions.waitFor()
+  assert.equal(await assumptions.locator('.project-source-text').first().textContent(), source)
+  await assumptions.getByText(question, { exact: true }).waitFor()
+}
+
 async function run() {
   const browser = await chromium.launch({
     executablePath: process.env.CIV_UI_CHROME,
@@ -57,6 +99,9 @@ async function run() {
       page.setDefaultTimeout(45000)
       const pageErrors = []
       page.on('pageerror', error => pageErrors.push(error.message))
+      await page.goto(app)
+      await verifyScenarioRecovery(page, strings)
+      console.log(lang + ': scenario failure, objective retention, retry and reopening passed')
       await page.goto(app)
       const region = enabled ? 'south' : 'north'
       await page.locator('input[type=file]').setInputFiles(path.join(root, 'tests', 'fixtures', 'graph-collaboration-' + region + '.txt'))

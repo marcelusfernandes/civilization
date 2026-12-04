@@ -15,6 +15,13 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_QUESTION = "Which partnership took shape?"
+GENERATED_SCENARIO = (
+    "Ada Example, a mathematician, collaborates with the Synthetic Observatory on a pilot survey.\n\n"
+    "The observatory has offered its research team a shared telescope slot. Ada will coordinate "
+    "the data collection, and the observatory will publish the pilot plans on Monday.\n\n"
+    "The partnership starts with a draft schedule. The team has yet to decide how to divide telescope time."
+)
+SCENARIO_PROMPTS = "scenario-prompts.jsonl"
 OASIS_POST = "Ada Example announces a synthetic partnership with the Synthetic Observatory."
 NETWORK_ATTEMPTS = "fixture-external-network.jsonl"
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
@@ -170,6 +177,14 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
 
     def model_json(_client, *, messages, **_kwargs):
         prompt = messages[-1]["content"]
+        if '"scenario" field' in messages[0]["content"]:
+            with (state / SCENARIO_PROMPTS).open("a", encoding="utf-8") as log:
+                log.write(json.dumps(prompt) + "\n")
+            fail_once = state / "fail-next-scenario"
+            if fail_once.exists():
+                fail_once.unlink()
+                return {"scenario": " \n"}
+            return {"scenario": GENERATED_SCENARIO}
         if '"evidence_status"' in prompt:
             record_report_prompt(prompt)
             return {"title": "Synthetic report", "summary": "", "sections": [{"title": "Findings"}]}

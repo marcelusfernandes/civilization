@@ -204,7 +204,9 @@ class OntologyGenerator:
         self,
         document_texts: List[str],
         simulation_requirement: str,
-        additional_context: Optional[str] = None
+        additional_context: Optional[str] = None,
+        *,
+        hypothetical: bool = False,
     ) -> Dict[str, Any]:
         """
         生成本体定义
@@ -213,6 +215,7 @@ class OntologyGenerator:
             document_texts: 文档文本列表
             simulation_requirement: 模拟需求描述
             additional_context: 额外上下文
+            hypothetical: 源资料是否为假设情境
             
         Returns:
             本体定义（entity_types, edge_types等）
@@ -226,6 +229,11 @@ class OntologyGenerator:
         
         lang_instruction = get_language_instruction()
         system_prompt = f"{ONTOLOGY_SYSTEM_PROMPT}\n\n{lang_instruction}\nIMPORTANT: Entity type names MUST be in English PascalCase (e.g., 'PersonEntity', 'MediaOrganization'). Relationship type names MUST be in English UPPER_SNAKE_CASE (e.g., 'WORKS_FOR'). Attribute names MUST be in English snake_case. Only description fields and analysis_summary should use the specified language above."
+        if hypothetical:
+            system_prompt += (
+                "\nThe source describes a hypothetical scenario. Treat its fictional people and "
+                "organizations as eligible entities within the simulation."
+            )
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message}

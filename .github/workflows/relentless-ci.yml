@@ -46,7 +46,7 @@ jobs:
           else
             "$RUNNER_TEMP/civilization-playwright/node_modules/.bin/playwright" install --with-deps chromium
           fi
-      - name: Exercise the local document-to-report workflow
+      - name: Exercise the local source-to-report workflow
         env:
           GRAPH_WORKFLOW_REQUIRED: '1'
           GRAPH_WORKFLOW_SERVICE_PYTHON: ${{ github.workspace }}/graph-service/.venv/bin/python
@@ -81,8 +81,8 @@ jobs:
           from xml.etree import ElementTree
 
           cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          if len(cases) < 5 or any(case.find("skipped") is not None for case in cases):
-              raise SystemExit("The local workflow requires all five scenarios to execute.")
+          if len(cases) < 6 or any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("The local workflow requires all six scenarios to execute.")
           PY
       - name: Preserve completed browser evidence
         uses: actions/upload-artifact@v4

@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "scripts" / "graph-local-fixture.py"
 FIXTURE_CONSTANTS = run_path(str(FIXTURE))
 REPORT_QUESTION = FIXTURE_CONSTANTS["REPORT_QUESTION"]
+GENERATED_SCENARIO = FIXTURE_CONSTANTS["GENERATED_SCENARIO"]
+SCENARIO_PROMPTS = FIXTURE_CONSTANTS["SCENARIO_PROMPTS"]
 OASIS_POST = FIXTURE_CONSTANTS["OASIS_POST"]
 NETWORK_ATTEMPTS = FIXTURE_CONSTANTS["NETWORK_ATTEMPTS"]
 
@@ -475,6 +477,105 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert graph_data(south_graph) == south_data
     assert backend.delete(project_url).status_code == 200
     assert backend.delete(project_url).status_code == 404
+
+
+def test_three_source_modes_reach_report_with_the_same_objective(servers):
+    backend, service, restart, _, state, _ = servers
+    upload = "Ada Example collaborates with the Synthetic Observatory on a North survey."
+    pasted = "Ada Example collaborates with the Synthetic Observatory on a South survey."
+    sources = {
+        "upload": "\n\n=== notice.txt ===\n" + upload,
+        "text": pasted,
+        "prompt": GENERATED_SCENARIO,
+    }
+
+    def finished_task(task_id):
+        def terminal():
+            result = success(backend.get(f"/api/graph/task/{task_id}"))
+            return result if result["status"] in {"failed", "completed"} else None
+
+        return wait_until(terminal)
+
+    finished_reports = set()
+    for mode, source in sources.items():
+        form = [("source_type", (None, mode)), ("simulation_requirement", (None, REPORT_QUESTION))]
+        if mode == "upload":
+            form.append(("files", ("notice.txt", upload.encode(), "text/plain")))
+        elif mode == "text":
+            form.append(("source_text", (None, source)))
+
+        created = success(backend.post("/api/graph/ontology/generate", files=form))
+        project_id = created["project_id"]
+        project_url = f"/api/graph/project/{project_id}"
+        project = success(backend.get(project_url))
+        assert project["source_type"] == mode
+        assert project["simulation_requirement"] == REPORT_QUESTION
+        assert project.get("source_text") == (None if mode == "upload" else source)
+        raw_path = state / "projects" / project_id / "extracted_text.txt"
+        assert raw_path.read_text(encoding="utf-8") == source
+
+        scenario_log = state / SCENARIO_PROMPTS
+        if mode == "prompt":
+            (state / "fail-next-append").touch()
+            build = success(backend.post("/api/graph/build", json={"project_id": project_id}))
+            assert finished_task(build["task_id"])["status"] == "failed"
+            restart()
+            reopened = success(backend.get(project_url))
+            assert reopened["source_text"] == source
+            assert reopened["simulation_requirement"] == REPORT_QUESTION
+        else:
+            assert not scenario_log.exists()
+
+        build = success(backend.post("/api/graph/build", json={"project_id": project_id}))
+        if mode == "prompt":
+            assert build["resumed"] is True
+        task = finished_task(build["task_id"])
+        assert task["status"] == "completed", task
+        graph_id = task["result"]["graph_id"]
+        episodes = service.get(f"/fixture/episodes/{graph_id}")
+        episodes.raise_for_status()
+        assert [episode["content"] for episode in episodes.json()] == [source]
+        graph = success(backend.get(f"/api/graph/data/{graph_id}"))
+        assert {node["name"] for node in graph["nodes"]} == {"Ada Example", "Synthetic Observatory"}
+        facts = [edge["fact"] for edge in graph["edges"] if edge["invalid_at"] is None]
+        assert facts
+
+        simulation = success(backend.post("/api/simulation/create", json={"project_id": project_id}))
+        simulation_id = simulation["simulation_id"]
+        path = f"/api/simulation/{simulation_id}"
+        pending = success(backend.post("/api/simulation/prepare", json={
+            "simulation_id": simulation_id, "entity_types": ["Person"], "parallel_profile_count": 1,
+        }))
+        prepared = finished_task(pending["task_id"])
+        assert prepared["status"] == "completed", prepared
+        assert prepared["result"]["entities_count"] == 1
+        config = success(backend.get(path + "/config"))
+        assert config["simulation_requirement"] == REPORT_QUESTION
+        assert config["graph_id"] == graph_id
+        for platform in ("twitter", "reddit"):
+            profiles = success(backend.get(path + "/profiles", params={"platform": platform}))
+            assert [profile["name"] for profile in profiles["profiles"]] == ["Ada Example"]
+
+        success(backend.post("/api/simulation/start", json={"simulation_id": simulation_id, "max_rounds": 1}))
+        wait_until(lambda: success(backend.get(path + "/run-status"))["runner_status"] == "completed")
+        success(backend.post("/api/simulation/close-env", json={"simulation_id": simulation_id}))
+
+        report = success(backend.post("/api/report/generate", json={"simulation_id": simulation_id}))
+
+        def completed_report():
+            response = backend.get(f"/api/report/{report['report_id']}")
+            if response.status_code == 404:
+                return None
+            data = success(response)
+            assert data["status"] != "failed", data
+            return data if data["status"] == "completed" else None
+
+        completed = wait_until(completed_report)
+        assert any(fact in completed["markdown_content"] for fact in facts)
+        finished_reports.add(completed["report_id"])
+
+    assert len(finished_reports) == len(sources)
+    assert [json.loads(line) for line in scenario_log.read_text(encoding="utf-8").splitlines()] == [REPORT_QUESTION]
 
 
 def test_local_run_waits_for_activity_on_both_platforms(servers):
