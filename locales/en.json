@@ -667,5 +667,39 @@
     "llmSelectAgentFailed": "LLM agent selection failed, using default selection: {error}",
     "generateInterviewQuestionsFailed": "Failed to generate interview questions: {error}",
     "generateInterviewSummaryFailed": "Failed to generate interview summary: {error}"
+  },
+  "legacyRecovery": {
+    "title": "Legacy project recovery",
+    "projects": "Legacy projects",
+    "loading": "Checking saved files…",
+    "available": "Available on this installation",
+    "source": {
+      "extracted_text": "Saved extracted text is available.",
+      "uploads": "Saved uploads are available. Recovery will try to extract their text again."
+    },
+    "noSource": "The source text and supported uploads are missing. A new graph cannot be built from this project.",
+    "regenerate": "The saved ontology is missing. Recovery will generate one with the configured model.",
+    "noOntology": "The saved ontology and simulation request are missing. A new graph cannot be built.",
+    "simulations": "Saved simulations: {count}",
+    "savedReports": "Saved reports",
+    "noReports": "No readable saved reports were found for this project.",
+    "closeReport": "Close report",
+    "localCopy": "Local graph copy",
+    "historyLoss": "The copy builds a new graph from the available source. Zep graph contents and simulation memory cannot be recovered this way. Saved simulations and reports stay with the original.",
+    "batch": "The saved Zep batch checkpoint cannot resume in the local graph.",
+    "confirmCopy": "Create a separate project and back up the original project metadata and retained inputs? The copy will build a new graph with the configured graph service.",
+    "create": "Create local copy",
+    "creating": "Creating copy…",
+    "cancel": "Cancel",
+    "openCopy": "Open local copy",
+    "original": "Open original project recovery",
+    "discard": "Discard local copy",
+    "confirmDelete": "Remove the local copy, its backup, and its local graph? The original project and its saved reports remain available.",
+    "loadFailed": "Could not load the recovery details.",
+    "listFailed": "Could not load legacy projects.",
+    "copyFailed": "Could not create the local copy. Check that the source can be read, then try again.",
+    "deleteFailed": "Could not discard the copy. Wait for any build to finish and check that the local graph service is available before retrying.",
+    "reportFailed": "Could not open this saved report.",
+    "retry": "Retry"
   }
 }

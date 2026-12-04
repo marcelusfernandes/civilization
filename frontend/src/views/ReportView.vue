@@ -7,7 +7,7 @@
       </div>
       
       <div class="header-center">
-        <div class="view-switcher">
+        <div v-if="!savedMarkdown" class="view-switcher">
           <button 
             v-for="mode in ['graph', 'split', 'workbench']" 
             :key="mode"
@@ -52,6 +52,9 @@
       <!-- Right Panel: Step4 报告生成 -->
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <Step4Report
+          v-if="reportLoaded"
+          :key="currentReportId"
+          :saved-markdown="savedMarkdown"
           :reportId="currentReportId"
           :simulationId="simulationId"
           :systemLogs="systemLogs"
@@ -64,7 +67,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
@@ -87,7 +90,9 @@ const props = defineProps({
 const viewMode = ref('workbench')
 
 // Data State
-const currentReportId = ref(route.params.reportId)
+const currentReportId = computed(() => route.params.reportId)
+const reportLoaded = ref(false)
+const savedMarkdown = ref('')
 const simulationId = ref(null)
 const projectData = ref(null)
 const graphData = ref(null)
@@ -142,42 +147,41 @@ const toggleMaximize = (target) => {
 }
 
 // --- Data Logic ---
-const loadReportData = async () => {
+const loadReportData = async (reportId) => {
+  reportLoaded.value = false
+  savedMarkdown.value = ''
+  projectData.value = null
+  graphData.value = null
+  simulationId.value = null
+  currentStatus.value = 'processing'
+  viewMode.value = 'workbench'
+  addLog(t('log.loadReportData', { id: reportId }))
+
   try {
-    addLog(t('log.loadReportData', { id: currentReportId.value }))
+    const response = await getReport(reportId)
+    if (reportId !== currentReportId.value) return
+    const report = response.data
+    simulationId.value = report.simulation_id
 
-    // 获取 report 信息以获取 simulation_id
-    const reportRes = await getReport(currentReportId.value)
-    if (reportRes.success && reportRes.data) {
-      const reportData = reportRes.data
-      simulationId.value = reportData.simulation_id
-
-      if (simulationId.value) {
-        // 获取 simulation 信息
-        const simRes = await getSimulation(simulationId.value)
-        if (simRes.success && simRes.data) {
-          const simData = simRes.data
-
-          // 获取 project 信息
-          if (simData.project_id) {
-            const projRes = await getProject(simData.project_id)
-            if (projRes.success && projRes.data) {
-              projectData.value = projRes.data
-              addLog(t('log.projectLoadSuccess', { id: projRes.data.project_id }))
-
-              // 获取 graph 数据
-              if (projRes.data.graph_id) {
-                await loadGraph(projRes.data.graph_id)
-              }
-            }
-          }
-        }
-      }
-    } else {
-      addLog(t('log.getReportInfoFailed', { error: reportRes.error || t('common.unknownError') }))
+    if (report.saved_markdown_only) {
+      savedMarkdown.value = report.markdown_content
+      currentStatus.value = 'completed'
     }
+    reportLoaded.value = true
+    if (savedMarkdown.value || !simulationId.value) return
+
+    const simulation = await getSimulation(simulationId.value)
+    if (reportId !== currentReportId.value || !simulation.data?.project_id) return
+    const project = await getProject(simulation.data.project_id)
+    if (reportId !== currentReportId.value || !project.data) return
+    projectData.value = project.data
+    addLog(t('log.projectLoadSuccess', { id: project.data.project_id }))
+    refreshGraph()
   } catch (err) {
-    addLog(t('log.loadException', { error: err.message }))
+    if (reportId === currentReportId.value) {
+      reportLoaded.value = true
+      addLog(t('log.loadException', { error: err.message }))
+    }
   }
 }
 
@@ -198,23 +202,12 @@ const loadGraph = async (graphId) => {
 }
 
 const refreshGraph = () => {
-  if (projectData.value?.graph_id) {
+  if (projectData.value?.graph_id && !projectData.value.legacy_recovery) {
     loadGraph(projectData.value.graph_id)
   }
 }
 
-// Watch route params
-watch(() => route.params.reportId, (newId) => {
-  if (newId && newId !== currentReportId.value) {
-    currentReportId.value = newId
-    loadReportData()
-  }
-}, { immediate: true })
-
-onMounted(() => {
-  addLog(t('log.reportViewInit'))
-  loadReportData()
-})
+watch(currentReportId, loadReportData, { immediate: true })
 </script>
 
 <style scoped>

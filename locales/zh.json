@@ -667,5 +667,39 @@
     "llmSelectAgentFailed": "LLM选择Agent失败，使用默认选择: {error}",
     "generateInterviewQuestionsFailed": "生成采访问题失败: {error}",
     "generateInterviewSummaryFailed": "生成采访摘要失败: {error}"
+  },
+  "legacyRecovery": {
+    "title": "旧项目恢复",
+    "projects": "旧项目",
+    "loading": "正在检查已保存的文件…",
+    "available": "本机可用的数据",
+    "source": {
+      "extracted_text": "已保存的提取文本可用。",
+      "uploads": "已保存的上传文件可用。恢复时将尝试重新提取文本。"
+    },
+    "noSource": "源文本和受支持的上传文件均缺失，无法从此项目构建新图谱。",
+    "regenerate": "缺少已保存的本体。恢复时将使用已配置的模型生成本体。",
+    "noOntology": "缺少已保存的本体和模拟需求，无法构建新图谱。",
+    "simulations": "已保存的模拟：{count}",
+    "savedReports": "已保存的报告",
+    "noReports": "未找到此项目中可读取的已保存报告。",
+    "closeReport": "关闭报告",
+    "localCopy": "本地图谱副本",
+    "historyLoss": "副本使用可用的源材料构建新图谱。此方式无法恢复 Zep 图谱内容和模拟记忆。已保存的模拟和报告仍保留在原项目中。",
+    "batch": "本地图谱无法从已保存的 Zep 批次检查点继续构建。",
+    "confirmCopy": "创建独立项目，并备份原项目的元数据和保留的源材料？副本将通过已配置的图谱服务构建新图谱。",
+    "create": "创建本地副本",
+    "creating": "正在创建副本…",
+    "cancel": "取消",
+    "openCopy": "打开本地副本",
+    "original": "打开原项目的恢复页面",
+    "discard": "丢弃本地副本",
+    "confirmDelete": "删除本地副本、其备份和本地图谱？原项目及其已保存的报告仍然可用。",
+    "loadFailed": "无法加载恢复详情。",
+    "listFailed": "无法加载旧项目。",
+    "copyFailed": "无法创建本地副本。请检查源材料是否可读取，然后重试。",
+    "deleteFailed": "无法丢弃副本。请等待构建结束并确认本地图谱服务可用，然后重试。",
+    "reportFailed": "无法打开此已保存的报告。",
+    "retry": "重试"
   }
 }

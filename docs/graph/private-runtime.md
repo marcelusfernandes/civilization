@@ -2,6 +2,9 @@
 
 Set `GRAPH_PROVIDER=graphiti` to build and inspect new Civilization graphs without Zep credentials. The private runtime owns Graphiti 0.32.1 and Neo4j driver 5.28.4 in the separate `graph-service/uv.lock`. The OASIS backend keeps its existing Python environment.
 
+Use the [legacy project recovery page](legacy-recovery.md) to inspect saved
+reports and create a new local copy from retained source.
+
 ## Configure local development
 
 Create the Neo4j password file described in [Local Neo4j](local-neo4j.md). Put a generated, printable ASCII bearer token of at least 32 characters in `.graph-service-token` beside it. For a disposable local setup, these commands generate both secrets without printing them. Run them in a fresh worktree with neither file present.

@@ -2526,6 +2526,8 @@ class ReportManager:
         markdown_content = data.get('markdown_content', '')
         if not markdown_content:
             full_report_path = cls._get_report_markdown_path(report_id)
+            if not os.path.exists(full_report_path):
+                full_report_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.md")
             if os.path.exists(full_report_path):
                 with open(full_report_path, 'r', encoding='utf-8') as f:
                     markdown_content = f.read()
@@ -2543,6 +2545,25 @@ class ReportManager:
             error=data.get('error')
         )
     
+    @classmethod
+    def has_replay_outline(cls, report_id: str) -> bool:
+        """Check whether the saved agent log can populate the report replay."""
+        try:
+            with open(cls._get_agent_log_path(report_id), encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict) or event.get("action") != "planning_complete":
+                        continue
+                    details = event.get("details")
+                    if isinstance(details, dict) and isinstance(details.get("outline"), dict):
+                        return True
+        except (OSError, UnicodeError):
+            return False
+        return False
+
     @classmethod
     def get_report_by_simulation(cls, simulation_id: str) -> Optional[Report]:
         """根据模拟ID获取报告"""
@@ -2565,32 +2586,36 @@ class ReportManager:
         return None
     
     @classmethod
-    def list_reports(cls, simulation_id: Optional[str] = None, limit: int = 50) -> List[Report]:
-        """列出报告"""
+    def list_reports(
+        cls, simulation_id: Optional[str] = None, limit: Optional[int] = 50,
+        *, skip_unreadable: bool = False,
+    ) -> List[Report]:
+        """List stored reports, including the old flat JSON layout."""
         cls._ensure_reports_dir()
-        
-        reports = []
+        reports = {}
+
         for item in os.listdir(cls.REPORTS_DIR):
             item_path = os.path.join(cls.REPORTS_DIR, item)
-            # 新格式：文件夹
             if os.path.isdir(item_path):
-                report = cls.get_report(item)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-            # 兼容旧格式：JSON文件
+                report_id = item
             elif item.endswith('.json'):
                 report_id = item[:-5]
+            else:
+                continue
+            if report_id in reports:
+                continue
+            try:
                 report = cls.get_report(report_id)
-                if report:
-                    if simulation_id is None or report.simulation_id == simulation_id:
-                        reports.append(report)
-        
-        # 按创建时间倒序
-        reports.sort(key=lambda r: r.created_at, reverse=True)
-        
-        return reports[:limit]
-    
+            except (OSError, ValueError, KeyError, TypeError):
+                if not skip_unreadable:
+                    raise
+                logger.warning("Skipping unreadable saved report: %s", report_id)
+                continue
+            if report and (simulation_id is None or report.simulation_id == simulation_id):
+                reports[report_id] = report
+
+        return sorted(reports.values(), key=lambda report: report.created_at, reverse=True)[:limit]
+
     @classmethod
     def delete_report(cls, report_id: str) -> bool:
         """删除报告（整个文件夹）"""
