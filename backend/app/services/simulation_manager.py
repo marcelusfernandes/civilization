@@ -14,7 +14,10 @@ from enum import Enum
 
 from ..config import Config
 from ..utils.logger import get_logger
-from .zep_entity_reader import ZepEntityReader, FilteredEntities
+from .graph.client import GraphServiceError
+from .graph.entity_reader import GraphEntityReader
+from .graph.lifecycle import is_local_graph
+from .zep_entity_reader import ZepEntityReader
 from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
 from ..utils.locale import t
@@ -249,7 +252,9 @@ class SimulationManager:
         defined_entity_types: Optional[List[str]] = None,
         use_llm_for_profiles: bool = True,
         progress_callback: Optional[callable] = None,
-        parallel_profile_count: int = 3
+        parallel_profile_count: int = 3,
+        *,
+        graph_reader: GraphEntityReader | None = None,
     ) -> SimulationState:
         """
         准备模拟环境（全程自动化）
@@ -288,10 +293,13 @@ class SimulationManager:
             sim_dir = self._get_simulation_dir(simulation_id)
             
             # ========== 阶段1: 读取并过滤实体 ==========
+            if is_local_graph(state.graph_id) and graph_reader is None:
+                raise GraphServiceError("A scoped graph reader is required to prepare a local simulation.")
             if progress_callback:
-                progress_callback("reading", 0, t('progress.connectingZepGraph'))
-            
-            reader = ZepEntityReader()
+                message = "progress.readingNodeData" if graph_reader else "progress.connectingZepGraph"
+                progress_callback("reading", 0, t(message))
+
+            reader = graph_reader or ZepEntityReader()
             
             if progress_callback:
                 progress_callback("reading", 30, t('progress.readingNodeData'))
@@ -330,8 +338,9 @@ class SimulationManager:
                     total=total_entities
                 )
             
-            # 传入graph_id以启用Zep检索功能，获取更丰富的上下文
-            generator = OasisProfileGenerator(graph_id=state.graph_id)
+            generator = OasisProfileGenerator(
+                graph_id=state.graph_id, graph_reads=graph_reader.reads if graph_reader else None,
+            )
             
             def profile_progress(current, total, msg):
                 if progress_callback:
