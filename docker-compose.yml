@@ -14,9 +14,33 @@ services:
     volumes:
       - ./backend/uploads:/app/backend/uploads
 
+  graph-service:
+    build: ./graph-service
+    profiles: [graph-runtime]
+    env_file:
+      - .graph-service.env
+    environment:
+      GRAPH_NEO4J_URI: bolt://neo4j:7687
+      GRAPH_NEO4J_PASSWORD_FILE: /run/secrets/neo4j_password
+      GRAPH_SERVICE_TOKEN_FILE: /run/secrets/graph_service_token
+    secrets: [neo4j_password, graph_service_token]
+    networks: [default, graph]
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=4).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 95s
+
   neo4j:
     image: neo4j:5.26.34
-    profiles: [graph]
+    profiles: [graph, graph-runtime]
+    networks: [graph]
     # Validate the secret before Neo4j can log a malformed auth value.
     entrypoint:
       - tini
@@ -58,6 +82,11 @@ services:
 secrets:
   neo4j_password:
     file: ./.neo4j-password
+  graph_service_token:
+    file: ./.graph-service-token
+
+networks:
+  graph:
 
 volumes:
   neo4j_data:

@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!civilization_graph
+!civilization_graph/**
+civilization_graph/**/__pycache__
+civilization_graph/**/*.pyc

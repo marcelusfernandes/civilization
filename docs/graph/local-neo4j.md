@@ -2,6 +2,8 @@
 
 Use Docker Compose v2 with support for `up --wait`. The graph profile runs Neo4j 5.26.34 Community, a patch of the [5.26 LTS line](https://neo4j.com/release-notes/database/) evaluated in [issue #9](https://github.com/marcelusfernandes/civilization/issues/9). The application still uses its current Zep configuration. Its usual Docker command starts the application only, with ports 3000 and 5001 and uploads in `backend/uploads`.
 
+The optional [private Graphiti runtime](private-runtime.md) uses a separate Compose profile.
+
 ## Start and connect
 
 1. Create `.neo4j-password` beside `docker-compose.yml`. Paste a generated password into the file as a single ASCII line with no trailing carriage return. Use at least eight printable non-space characters without slashes. Keep this Git-ignored file private and save the password in your password manager. The username is `neo4j`.
