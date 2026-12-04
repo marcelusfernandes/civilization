@@ -85,3 +85,24 @@ def test_production_entrypoint_records_actions_with_strict_trace(tmp_path, platf
             "Executed synthetic post",
         ]
         assert records[-1]["event_type"] == "simulation_end"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("-c", "import oasis"),
+        (str(SCRIPT), "--help"),
+        (str(SCRIPT.with_name("run_twitter_simulation.py")), "--help"),
+        (str(SCRIPT.with_name("run_reddit_simulation.py")), "--help"),
+    ],
+    ids=["import-oasis", "parallel-help", "twitter-help", "reddit-help"],
+)
+def test_installed_oasis_and_simulation_entrypoints(arguments):
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", *arguments],
+        env={**os.environ, "PYTHON_DOTENV_DISABLED": "true"},
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    if arguments[-1] == "--help":
+        assert "--config" in result.stdout
