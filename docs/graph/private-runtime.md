@@ -206,15 +206,26 @@ its environment available for interviews. Use `POST /api/simulation/close-env`
 with the simulation ID to release that environment without changing the
 completed run status.
 
-Each simulation has a bounded in-memory queue. The worker makes at most three
-attempts per activity and the runner allows up to two minutes for the final
-drain. If an activity cannot be queued, retried or drained, the run becomes `failed` and
-its run status includes `graph_memory_incomplete: true`. Once the worker has
-stopped, reset or delete the graph, rebuild from the project's source, and
-prepare a simulation against the new graph ID. Retrying start or stop on the
-failed run cannot make its partial graph successful. If Flask restarted during
-the run, stop the simulation before resetting its graph. A surviving OASIS
-environment can close through its simulation-specific IPC when it is ready.
+Each simulation has a bounded queue. The worker makes up to three attempts per
+activity. During finalization, each acknowledgement renews a two-minute idle
+window. A queue that keeps making progress may take longer than two minutes.
+The separate graph service request timeouts still apply.
+
+Step 3 and both run-status endpoints show `graph_sync` with `committed`, `total`,
+`pending` and `can_resume`. Counts include successful actions except `DO_NOTHING`.
+If synchronization fails after the rounds finish, keep the original logs and
+graph. Wait for outstanding writes to settle, then choose **Resume Graphiti sync**
+or send `POST /api/simulation/<simulation_id>/resume-graph-sync` without a body.
+The endpoint returns HTTP 202. Poll run-status until `completed` or `failed`.
+Reloading the page does not start another simulation.
+
+Recovery uses the original run identifier and byte offsets, checks the saved
+episode IDs and digests, and submits only missing actions. Processing missing
+actions can incur model charges. Older runs require a single unambiguous run
+identifier in Graphiti and complete logs for that run. Inconsistent logs,
+conflicting receipts and changed graphs block recovery. A failed run retains
+`graph_memory_incomplete: true` and reporting remains blocked until verification
+succeeds. A recovered run does not reopen the interview environment.
 
 ## Synthetic walkthrough
 

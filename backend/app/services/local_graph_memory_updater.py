@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from queue import Empty, Full, Queue
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Lock, Thread
 from uuid import UUID, uuid4, uuid5
 
 from .graph.client import GraphServiceError, ProjectGraphClient
@@ -15,7 +15,7 @@ class LocalGraphMemoryIncomplete(RuntimeError):
     def __init__(self, reason: str):
         super().__init__(
             f"Simulation graph memory is incomplete ({reason}). "
-            "Reset or delete the project graph after writes finish, then run the simulation again."
+            "Resume graph synchronization if the simulation rounds finished. Keep the original action logs."
         )
 
 
@@ -31,7 +31,7 @@ class LocalGraphMemoryUpdater:
         self.graph_id = client.graph_id
         self._client = client
         self._simulation_id = simulation_id
-        self._run_id = uuid4()
+        self.run_id = uuid4().hex
         self._queue = Queue(maxsize=self.QUEUE_SIZE)
         self._enqueue_lock = Lock()
         self._closed = Event()
@@ -40,6 +40,9 @@ class LocalGraphMemoryUpdater:
         self._worker_error: str | None = None
         self._producer_error: str | None = None
         self._committed = 0
+        self._total = 0
+        self._progress = Condition()
+        self._finished = False
 
     @property
     def _running(self):
@@ -51,11 +54,11 @@ class LocalGraphMemoryUpdater:
     def mark_log_failure(self):
         self._producer_error = "invalid or unreadable activity log"
 
-    def add_activity_from_dict(self, data: dict, platform: str, *, position: int):
-        if data.get("success") is False or data.get("action_type") == "DO_NOTHING":
-            return
-        if self._worker_error or self._producer_error:
-            return
+    @staticmethod
+    def eligible(data: dict) -> bool:
+        return data.get("success") is not False and data.get("action_type") != "DO_NOTHING"
+
+    def make_activity(self, data: dict, platform: str, position: int) -> dict:
         try:
             action_type = data["action_type"]
             if not isinstance(action_type, str) or not action_type.strip():
@@ -76,6 +79,25 @@ class LocalGraphMemoryUpdater:
             if not 0 < len(text.encode("utf-8")) <= self.MAX_TEXT_BYTES:
                 raise ValueError
         except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+            raise LocalGraphMemoryIncomplete("invalid activity log entry") from None
+        return {
+            "activity_id": uuid5(UUID(self.run_id), f"{platform}:{position}").hex,
+            "platform": platform,
+            "simulation_id": self._simulation_id,
+            "run_id": self.run_id,
+            "text": text,
+            "reference_time": timestamp.isoformat(),
+        }
+
+    def add_activity_from_dict(self, data: dict, platform: str, *, position: int):
+        if not self.eligible(data):
+            return
+        self._total += 1
+        if self._worker_error or self._producer_error:
+            return
+        try:
+            activity = self.make_activity(data, platform, position)
+        except LocalGraphMemoryIncomplete:
             self._producer_error = "invalid activity log entry"
             return
 
@@ -83,26 +105,19 @@ class LocalGraphMemoryUpdater:
             if self._closed.is_set():
                 return
             try:
-                self._queue.put({
-                    "activity_id": uuid5(self._run_id, f"{platform}:{position}").hex,
-                    "platform": platform,
-                    "simulation_id": self._simulation_id,
-                    "run_id": self._run_id.hex,
-                    "text": text,
-                    "reference_time": timestamp.isoformat(),
-                }, timeout=2)
+                self._queue.put(activity, timeout=2)
             except Full:
                 self._producer_error = "activity queue capacity exceeded"
 
-    def _append(self, activity: dict) -> None:
+    def append(self, activity: dict) -> str:
         for attempt in range(self.ATTEMPTS):
             try:
                 result = self._client.ingest("append_activity", activity)
                 try:
-                    UUID(result["episode_uuid"])
+                    episode = UUID(result["episode_uuid"])
                 except (AttributeError, KeyError, TypeError, ValueError):
                     raise GraphServiceError("Invalid activity acknowledgement", code="invalid_response")
-                return
+                return str(episode)
             except GraphServiceError as error:
                 retryable = error.status is None or error.status in {408, 429} or error.status >= 500
                 if not retryable or attempt == self.ATTEMPTS - 1 or self._aborted.is_set():
@@ -111,6 +126,14 @@ class LocalGraphMemoryUpdater:
                     raise
 
     def _write_activities(self):
+        try:
+            self._consume()
+        finally:
+            with self._progress:
+                self._finished = True
+                self._progress.notify_all()
+
+    def _consume(self):
         while not self._aborted.is_set():
             if self._closed.is_set() and self._queue.empty():
                 return
@@ -119,24 +142,34 @@ class LocalGraphMemoryUpdater:
             except Empty:
                 continue
             try:
-                self._append(activity)
+                self.append(activity)
             except GraphServiceError as error:
                 self._worker_error = error.code or "activity write failed"
                 return
             except Exception:
                 self._worker_error = "activity write failed"
                 return
-            self._committed += 1
+            with self._progress:
+                self._committed += 1
+                self._progress.notify_all()
 
     def stop(self):
         # The runner stops reading the action logs before calling stop.
         with self._enqueue_lock:
             self._closed.set()
-        self._worker_thread.join(timeout=self.DRAIN_TIMEOUT)
-        if self._worker_thread.is_alive():
-            self._worker_error = "activity drain timed out"
-            self._aborted.set()
-            raise LocalGraphMemoryIncomplete(self._worker_error)
+        # Only a stalled writer expires. Each durable acknowledgement starts
+        # a new idle window, irrespective of the number of queued actions.
+        with self._progress:
+            while not self._finished:
+                before = self._committed
+                if not self._progress.wait_for(
+                    lambda: self._finished or self._committed != before,
+                    timeout=self.DRAIN_TIMEOUT,
+                ):
+                    self._worker_error = "activity drain timed out"
+                    self._aborted.set()
+                    raise LocalGraphMemoryIncomplete(self._worker_error)
+        self._worker_thread.join()
         if error := self._producer_error or self._worker_error:
             raise LocalGraphMemoryIncomplete(error)
 
@@ -145,5 +178,6 @@ class LocalGraphMemoryUpdater:
             "graph_id": self.graph_id,
             "queued": self._queue.qsize(),
             "committed": self._committed,
+            "total": self._total,
             "running": self._running,
         }

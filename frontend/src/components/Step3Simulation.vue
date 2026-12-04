@@ -364,7 +364,7 @@ const canGenerateReport = computed(() => !isResuming.value && canGenerateSimulat
 const graphSyncStatusKey = computed(() => {
   const { runner_status, graph_memory_incomplete } = runStatus.value
   if (runner_status === 'stopping') return 'step3.graphSyncFinalizing'
-  if (graph_memory_incomplete) return 'step3.graphSyncIncomplete'
+  if (graph_memory_incomplete && runner_status === 'failed') return 'step3.graphSyncIncomplete'
   if (canGenerateReport.value && graphSync.value?.pending === 0) return 'step3.graphSyncCompleted'
   return 'step3.graphSyncLabel'
 })

@@ -1849,6 +1849,35 @@ def stop_simulation():
 
 # ============== 实时状态监控接口 ==============
 
+@simulation_bp.route('/<simulation_id>/resume-graph-sync', methods=['POST'])
+def resume_graph_sync(simulation_id: str):
+    """Retry only missing graph receipts for a finished local run."""
+    if not simulation_id.replace("_", "").replace("-", "").isalnum() or len(simulation_id) > 128:
+        return jsonify(success=False, error="Invalid simulation ID"), 400
+    try:
+        simulation = SimulationManager().get_simulation(simulation_id)
+        if not simulation or not simulation.graph_id:
+            return jsonify(success=False, error="Simulation graph not found"), 404
+        graph_id = simulation.graph_id
+        with graph_lifecycle_lock(graph_id):
+            current = SimulationManager().get_simulation(simulation_id)
+            project = ProjectManager.get_project(simulation.project_id)
+            if (
+                not current or current.graph_id != graph_id or current.project_id != simulation.project_id
+                or not project or project.graph_id != graph_id or project.status != ProjectStatus.GRAPH_COMPLETED
+            ):
+                return jsonify(success=False, error="The simulation graph changed or is incomplete"), 409
+            _require_local_graph_owner(graph_id, project_id=simulation.project_id)
+            if get_graph_readers(graph_id):
+                return jsonify(success=False, error="Graph is in use. Retry after the readers finish."), 409
+            result = SimulationRunner.resume_graph_sync(simulation_id, _local_graph_client(graph_id))
+            return jsonify(success=True, data=result), 202
+    except (SimulationStopPending, ValueError) as error:
+        return jsonify(success=False, error=str(error)), 409
+    except GraphServiceError as error:
+        return _graph_service_failure(error)
+
+
 @simulation_bp.route('/<simulation_id>/run-status', methods=['GET'])
 def get_run_status(simulation_id: str):
     """

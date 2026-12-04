@@ -311,6 +311,14 @@ def test_activity_episode_survives_lost_reply_and_runtime_restart(real_runtime, 
             action, activity_id=uuid4().hex, platform="reddit", simulation_id="sim_other",
         )).json()["episode_uuid"]
         assert first != second
+        scope = {"simulation_id": action["simulation_id"], "run_id": None}
+        status = post(client, "activity_status", scope).json()
+        assert status["run_id"] == action["run_id"]
+        assert list(status["receipts"]) == [first]
+        assert len(status["receipts"][first]) == 64
+        assert post(client, "activity_status", dict(scope, run_id=action["run_id"])).json() == status
+        assert post(client, "activity_status", dict(scope, run_id=uuid4().hex)).json()["receipts"] == {}
+        assert post(client, "activity_status", dict(scope, simulation_id="missing")).status_code == 409
         assert post(client, "status", {}).json() == {
             key: value for key, value in committed.items() if key != "episode_uuid"
         }

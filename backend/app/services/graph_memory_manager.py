@@ -57,7 +57,7 @@ class GraphMemoryManager:
 
     @classmethod
     def discard_inactive_updater(cls, simulation_id: str) -> bool:
-        """Discard a failed, fully stopped updater during graph destruction."""
+        """Release a failed writer before verified replay or graph destruction."""
 
         with cls._lock:
             updater = cls._updaters.get(simulation_id)
@@ -67,7 +67,7 @@ class GraphMemoryManager:
                 return False
             cls._updaters.pop(simulation_id, None)
         logger.warning(
-            "Discarded incomplete graph updater during explicit graph deletion: "
+            "Released inactive graph updater: "
             "simulation_id=%s, graph_id=%s",
             simulation_id,
             updater.graph_id,
