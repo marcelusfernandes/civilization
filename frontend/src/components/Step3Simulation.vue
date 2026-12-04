@@ -301,6 +301,7 @@ const { t } = useI18n()
 
 const props = defineProps({
   simulationId: String,
+  enableGraphMemoryUpdate: { type: Boolean, default: true },
   maxRounds: Number, // 从Step2传入的最大轮数
   minutesPerRound: {
     type: Number,
@@ -399,7 +400,7 @@ const doStartSimulation = async () => {
       simulation_id: props.simulationId,
       platform: 'parallel',
       force: true,  // 强制重新开始
-      enable_graph_memory_update: true  // 开启动态图谱更新
+      enable_graph_memory_update: props.enableGraphMemoryUpdate
     }
     
     if (props.maxRounds) {
@@ -407,11 +408,10 @@ const doStartSimulation = async () => {
       addLog(t('log.setMaxRounds', { rounds: props.maxRounds }))
     }
     
-    addLog(t('log.graphMemoryUpdateEnabled'))
-    
     const res = await startSimulation(params)
     
     if (res.success && res.data) {
+      addLog(t(res.data.graph_memory_update_enabled ? 'log.graphMemoryUpdateEnabled' : 'log.graphMemoryUpdateDisabled'))
       if (res.data.force_restarted) {
         addLog(t('log.oldSimCleared'))
       }
@@ -424,7 +424,7 @@ const doStartSimulation = async () => {
       startStatusPolling()
       startDetailPolling()
     } else {
-      startError.value = res.error || '启动失败'
+      startError.value = res.error || t('common.unknownError')
       addLog(t('log.startFailed', { error: res.error || t('common.unknownError') }))
       emit('update-status', 'error')
     }

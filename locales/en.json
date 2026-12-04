@@ -51,7 +51,7 @@
     "metricHighAvailDesc": "Millions of Agents",
     "workflowSequence": "Workflow",
     "step01Title": "Graph Build",
-    "step01Desc": "Seed extraction & memory injection & GraphRAG construction",
+    "step01Desc": "Extract entities and relationships from your documents and store them in Neo4j",
     "step02Title": "Env Setup",
     "step02Desc": "Entity extraction & persona generation & Agent config injection",
     "step03Title": "Simulation",
@@ -86,7 +86,7 @@
     "ontologyDesc": "LLM analyzes document content and simulation requirements, extracts reality seeds, and auto-generates a suitable ontology structure",
     "analyzingDocs": "Analyzing documents...",
     "graphRagBuild": "GraphRAG Build",
-    "graphRagDesc": "The graph service processes document chunks to build a knowledge graph from the generated entity and relationship types.",
+    "graphRagDesc": "Graphiti extracts entities and relationships from the document chunks and stores the graph in Neo4j.",
     "entityNodes": "Entity Nodes",
     "relationEdges": "Relation Edges",
     "schemaTypes": "Schema Types",
@@ -99,6 +99,8 @@
     "createSimulationException": "Simulation creation error: {error}"
   },
   "step2": {
+    "graphMemoryUpdate": "Save simulation activity to the project graph",
+    "graphMemoryUpdateDesc": "When enabled, reports can retrieve this run’s activity from the graph after updates finish.",
     "simInstanceInit": "Simulation Instance Initialization",
     "simInstanceDesc": "Create a new simulation instance and pull world parameter templates",
     "asyncTaskDone": "Async task completed",
@@ -288,8 +290,8 @@
   "graph": {
     "panelTitle": "Graph Relationship Visualization",
     "refreshGraph": "Refresh Graph",
-    "graphMemoryRealtime": "GraphRAG short/long-term memory updating in real-time",
-    "realtimeUpdating": "Updating in real-time...",
+    "graphMemoryRealtime": "Saving simulation activity to the project graph",
+    "realtimeUpdating": "Updating the Neo4j project graph…",
     "pendingContentHint": "Some content is still processing. Consider refreshing the graph manually later.",
     "nodeDetails": "Node Details",
     "relationship": "Relationship",
@@ -318,6 +320,12 @@
     "roundsProgress": "{current}/{total} rounds",
     "untitledSimulation": "Untitled simulation",
     "unknownFile": "Unknown file"
+  },
+  "graphServiceErrors": {
+    "graph_unavailable": "The private graph service or Neo4j is unavailable. Check that both services are ready, then retry.",
+    "graph_timeout": "The private graph service timed out. Check its logs and model endpoints, then retry.",
+    "unauthorized": "The private graph service rejected the connection. Check that the application and graph service use the same bearer token.",
+    "graph_operation_failed": "The private graph service could not complete the operation. Check its logs and the generation and embedding configuration, then retry."
   },
   "api": {
     "projectNotFound": "Project not found: {id}",
@@ -392,7 +400,7 @@
   },
   "progress": {
     "localGraphChunks": "Ingested {completed} of {total} text chunks",
-    "initGraphService": "Initializing graph build service...",
+    "initGraphService": "Connecting to the private Graphiti service…",
     "textChunking": "Chunking text...",
     "settingOntology": "Setting ontology definition...",
     "addingChunks": "Adding {count} text chunks...",
@@ -524,7 +532,8 @@
     "step3Init": "Step 3 simulation run initialized",
     "startingDualSim": "Starting dual-platform parallel simulation...",
     "setMaxRounds": "Max simulation rounds set to: {rounds}",
-    "graphMemoryUpdateEnabled": "Dynamic graph memory update enabled",
+    "graphMemoryUpdateEnabled": "Graph memory updates enabled for this run",
+    "graphMemoryUpdateDisabled": "Graph memory updates disabled for this run",
     "oldSimCleared": "✓ Old simulation logs cleared, restarting simulation",
     "engineStarted": "✓ Simulation engine started successfully",
     "startFailed": "✗ Start failed: {error}",

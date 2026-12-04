@@ -51,7 +51,7 @@
     "metricHighAvailDesc": "最多百万级Agent模拟",
     "workflowSequence": "工作流序列",
     "step01Title": "图谱构建",
-    "step01Desc": "现实种子提取 & 个体与群体记忆注入 & GraphRAG构建",
+    "step01Desc": "从文档中提取实体与关系并保存到 Neo4j",
     "step02Title": "环境搭建",
     "step02Desc": "实体关系抽取 & 人设生成 & 环境配置Agent注入仿真参数",
     "step03Title": "开始模拟",
@@ -86,7 +86,7 @@
     "ontologyDesc": "LLM分析文档内容与模拟需求，提取出现实种子，自动生成合适的本体结构",
     "analyzingDocs": "正在分析文档...",
     "graphRagBuild": "GraphRAG构建",
-    "graphRagDesc": "图谱服务处理文档分块，按生成的实体和关系类型构建知识图谱。",
+    "graphRagDesc": "Graphiti 从文档分块中提取实体和关系，并将图谱保存到 Neo4j。",
     "entityNodes": "实体节点",
     "relationEdges": "关系边",
     "schemaTypes": "SCHEMA类型",
@@ -99,6 +99,8 @@
     "createSimulationException": "创建模拟异常: {error}"
   },
   "step2": {
+    "graphMemoryUpdate": "将模拟活动保存到项目图谱",
+    "graphMemoryUpdateDesc": "启用后，图谱更新完成时，报告可以从图谱中检索本次模拟的活动。",
     "simInstanceInit": "模拟实例初始化",
     "simInstanceDesc": "新建simulation实例，拉取模拟世界参数模版",
     "asyncTaskDone": "异步任务已完成",
@@ -180,7 +182,7 @@
   "step3": {
     "startGenerateReport": "开始生成结果报告",
     "generatingReport": "启动中...",
-    "waitingForActions": "Waiting for agent actions...",
+    "waitingForActions": "正在等待智能体活动…",
     "errorMissingSimId": "错误：缺少 simulationId",
     "startingDualSim": "正在启动双平台并行模拟...",
     "graphMemoryUpdateEnabled": "已开启动态图谱更新模式",
@@ -288,8 +290,8 @@
   "graph": {
     "panelTitle": "Graph Relationship Visualization",
     "refreshGraph": "刷新图谱",
-    "graphMemoryRealtime": "GraphRAG长短期记忆实时更新中",
-    "realtimeUpdating": "实时更新中...",
+    "graphMemoryRealtime": "正在将模拟活动保存到项目图谱",
+    "realtimeUpdating": "正在更新 Neo4j 中的项目图谱…",
     "pendingContentHint": "还有少量内容处理中，建议稍后手动刷新图谱",
     "nodeDetails": "Node Details",
     "relationship": "Relationship",
@@ -318,6 +320,12 @@
     "roundsProgress": "{current}/{total} 轮",
     "untitledSimulation": "未命名模拟",
     "unknownFile": "未知文件"
+  },
+  "graphServiceErrors": {
+    "graph_unavailable": "私有图谱服务或 Neo4j 不可用。请确认两项服务均已就绪，然后重试。",
+    "graph_timeout": "私有图谱服务请求超时。请检查服务日志和模型接口，然后重试。",
+    "unauthorized": "私有图谱服务拒绝了连接。请确认应用与图谱服务使用相同的访问令牌。",
+    "graph_operation_failed": "私有图谱服务无法完成操作。请检查服务日志以及生成和嵌入模型配置，然后重试。"
   },
   "api": {
     "projectNotFound": "项目不存在: {id}",
@@ -392,7 +400,7 @@
   },
   "progress": {
     "localGraphChunks": "已摄取 {completed}/{total} 个文本块",
-    "initGraphService": "初始化图谱构建服务...",
+    "initGraphService": "正在连接私有 Graphiti 服务…",
     "textChunking": "文本分块中...",
     "settingOntology": "设置本体定义...",
     "addingChunks": "开始添加 {count} 个文本块...",
@@ -524,7 +532,8 @@
     "step3Init": "Step3 模拟运行初始化",
     "startingDualSim": "正在启动双平台并行模拟...",
     "setMaxRounds": "设置最大模拟轮数: {rounds}",
-    "graphMemoryUpdateEnabled": "已开启动态图谱更新模式",
+    "graphMemoryUpdateEnabled": "本次模拟已启用图谱记忆更新",
+    "graphMemoryUpdateDisabled": "本次模拟已关闭图谱记忆更新",
     "oldSimCleared": "✓ 已清理旧的模拟日志，重新开始模拟",
     "engineStarted": "✓ 模拟引擎启动成功",
     "startFailed": "✗ 启动失败: {error}",
