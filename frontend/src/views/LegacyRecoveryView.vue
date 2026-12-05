@@ -172,7 +172,7 @@ watch(() => props.projectId, load, { immediate: true })
 main {
   width: min(760px, 100% - 40px);
   margin: 48px auto;
-  font-family: 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
 }
 
 h1, h2, h3, p, ul { margin-bottom: 12px; }

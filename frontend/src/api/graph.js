@@ -1,8 +1,8 @@
 import service from './index'
 
 /**
- * 生成本体（源资料和模拟需求）
- * @param {FormData} formData - simulation_requirement 及选中的 files 或 source_text
+ * Generate the ontology from source material and the simulation requirement
+ * @param {FormData} formData - simulation_requirement and either files or source_text
  * @returns {Promise}
  */
 export function generateOntology(formData) {
@@ -17,8 +17,8 @@ export function generateOntology(formData) {
 }
 
 /**
- * 构建图谱
- * @param {Object} data - 包含project_id, graph_name等
+ * Build the graph
+ * @param {Object} data - Graph build parameters, including project_id and graph_name
  * @returns {Promise}
  */
 export function buildGraph(data) {
@@ -30,8 +30,8 @@ export function buildGraph(data) {
 }
 
 /**
- * 查询任务状态
- * @param {String} taskId - 任务ID
+ * Check task status
+ * @param {String} taskId - Task ID
  * @returns {Promise}
  */
 export function getTaskStatus(taskId) {
@@ -42,8 +42,8 @@ export function getTaskStatus(taskId) {
 }
 
 /**
- * 获取图谱数据
- * @param {String} graphId - 图谱ID
+ * Get graph data
+ * @param {String} graphId - Graph ID
  * @returns {Promise}
  */
 export function getGraphData(graphId) {
@@ -54,8 +54,8 @@ export function getGraphData(graphId) {
 }
 
 /**
- * 获取项目信息
- * @param {String} projectId - 项目ID
+ * Get project information
+ * @param {String} projectId - Project ID
  * @returns {Promise}
  */
 export function getProject(projectId) {
