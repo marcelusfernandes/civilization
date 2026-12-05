@@ -1,27 +1,19 @@
 import { createI18n } from 'vue-i18n'
-import languages from '../../../locales/languages.json'
+import en from '../../../locales/en.json'
 
-const localeFiles = import.meta.glob('../../../locales/!(languages).json', { eager: true })
+export const DEFAULT_LOCALE = 'en'
 
-const messages = {}
-const availableLocales = []
-
-for (const path in localeFiles) {
-  const key = path.match(/\/([^/]+)\.json$/)[1]
-  if (languages[key]) {
-    messages[key] = localeFiles[path].default
-    availableLocales.push({ key, label: languages[key].label })
+try {
+  if (localStorage.getItem('locale') !== DEFAULT_LOCALE) {
+    localStorage.setItem('locale', DEFAULT_LOCALE)
   }
+} catch {
+  // English still works when browser storage is unavailable.
 }
 
-const savedLocale = localStorage.getItem('locale') || 'zh'
-
-const i18n = createI18n({
+export default createI18n({
   legacy: false,
-  locale: savedLocale,
-  fallbackLocale: 'zh',
-  messages
+  locale: DEFAULT_LOCALE,
+  fallbackLocale: DEFAULT_LOCALE,
+  messages: { en }
 })
-
-export { availableLocales }
-export default i18n

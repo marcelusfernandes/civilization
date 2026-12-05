@@ -2,7 +2,6 @@
   <div class="recovery-view">
     <header class="recovery-header">
       <RouterLink :to="{ name: 'Home' }">CIVILIZATION</RouterLink>
-      <LanguageSwitcher />
     </header>
     <main>
       <h1>{{ $t('legacyRecovery.title') }}</h1>
@@ -68,7 +67,6 @@ import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { createLegacyRecovery, getLegacyRecovery, getProject, rollbackLegacyRecovery } from '../api/graph'
 import { getReport } from '../api/report'
-import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 
 const props = defineProps({ projectId: { type: String, required: true } })
 const router = useRouter()
