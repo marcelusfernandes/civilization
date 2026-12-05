@@ -2,8 +2,19 @@ import { h, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isPlaceholderText, splitAnswerByQuestions } from './reportEvidence.js'
 
+function renderInterviewText(text) {
+  return text.split(/(<[^>\n]*>|\n|\*\*[^*\n]+\*\*|\*[^*\n]+\*|_[^_\n]+_)/).map(part => {
+    if (part === '\n') return h('br')
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return h('strong', part.slice(2, -2))
+    }
+    if (/^(?:\*[^*\n]+\*|_[^_\n]+_)$/.test(part)) return h('em', part.slice(1, -1))
+    return part
+  })
+}
+
 export default {
-  props: ['result', 'resultLength', 'renderMarkdown'],
+  props: ['result', 'resultLength'],
   setup(props) {
     const { t } = useI18n()
     // Format result size for display
@@ -163,13 +174,8 @@ export default {
                     ])
                   ]),
                   h('div', {
-                    class: ['qa-text', 'answer-text', { 'placeholder-text': isPlaceholder }],
-                    innerHTML: isPlaceholder
-                      ? answerText
-                      : formatAnswer(answerText, isExpanded)
-                          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-                          .replace(/\n/g, '<br>')
-                  }),
+                    class: ['qa-text', 'answer-text', { 'placeholder-text': isPlaceholder }]
+                  }, isPlaceholder ? answerText : renderInterviewText(formatAnswer(answerText, isExpanded))),
 
                   !isPlaceholder && answerText.length > 400 && h('button', {
                     class: 'expand-answer-btn',
@@ -190,9 +196,8 @@ export default {
               const displayQuote = cleanedQuote.length > 200 ? cleanedQuote.substring(0, 200) + '...' : cleanedQuote
               return h('blockquote', {
                 key: qi,
-                class: 'quote-item',
-                innerHTML: props.renderMarkdown(displayQuote)
-              })
+                class: 'quote-item'
+              }, renderInterviewText(displayQuote))
             })
           )
         ])
@@ -201,10 +206,9 @@ export default {
       // Summary Section (Collapsible)
       props.result.summary && h('div', { class: 'summary-section' }, [
         h('div', { class: 'summary-header' }, 'Interview Summary'),
-        h('div', {
-          class: 'summary-content',
-          innerHTML: props.renderMarkdown(props.result.summary.length > 500 ? props.result.summary.substring(0, 500) + '...' : props.result.summary)
-        })
+        h('div', { class: 'summary-content' }, renderInterviewText(
+          props.result.summary.length > 500 ? props.result.summary.substring(0, 500) + '...' : props.result.summary
+        ))
       ])
     ])
   }

@@ -45,6 +45,15 @@ function nodesWithClass(node, className) {
   return node.props.class?.split(/\s+/).includes(className) ? [node, ...descendants] : descendants
 }
 
+function renderedText(node) {
+  return node.type === 'br' ? '\n' : node.text + node.children.map(renderedText).join('')
+}
+
+function hasHtmlSinkOrMarkupElement(node) {
+  return 'innerHTML' in node.props || ['img', 'mark'].includes(node.type)
+    || node.children.some(hasHtmlSinkOrMarkupElement)
+}
+
 function interviewTranscript(twitter, reddit, archived) {
   return [
     archived ? '#### 采访 #1: Ada' : '#### Interview #1: Ada',
@@ -77,7 +86,7 @@ for (const archived of [false, true]) {
       [question(1, twFirst), question(2, rdSecond), [twFirst, rdSecond]]
     ]) {
       const { root, unmount } = renderInterview(interviewTranscript(twitter, reddit, archived))
-      assert.deepEqual(nodesWithClass(root, 'answer-text').map(node => node.props.innerHTML), expected)
+      assert.deepEqual(nodesWithClass(root, 'answer-text').map(renderedText), expected)
       assert.equal(nodesWithClass(root, 'platform-switch').length, 0)
       unmount()
     }
@@ -87,7 +96,7 @@ for (const archived of [false, true]) {
       [question(1, rdFirst), question(2, rdSecond)].join('\n'),
       archived
     ))
-    const answers = () => nodesWithClass(root, 'answer-text').map(node => node.props.innerHTML)
+    const answers = () => nodesWithClass(root, 'answer-text').map(renderedText)
     const buttons = () => nodesWithClass(root, 'platform-btn')
     assert.deepEqual(answers(), [twFirst, twSecond])
     assert.equal(buttons().length, 4)
@@ -99,6 +108,33 @@ for (const archived of [false, true]) {
     buttons()[0].props.onClick({ stopPropagation() {} })
     await nextTick()
     assert.deepEqual(answers(), [twFirst, twSecond])
+    unmount()
+  })
+}
+
+for (const archived of [false, true]) {
+  test('renders literal HTML in ' + (archived ? 'archived' : 'English') + ' Reddit-only interview content', () => {
+    const placeholder = archived ? '（该平台未获得回复）' : '(No response on this platform)'
+    const image = '<img alt="original evidence">'
+    const emphasis = '<mark>observatory & records</mark>'
+    const biography = archived ? '_简介: ' : '_Profile: '
+    const answer = image + ' and **' + emphasis + '**\nNext line.'
+    const transcript = interviewTranscript(placeholder, answer, archived)
+      .replace('**Ada** (Researcher)', '**Ada** (Researcher)\n' + biography + image + '_')
+      + '\n\n' + (archived ? '**关键引言:**' : '**Key quotes:**')
+      + '\n> "' + image + '"\n\n'
+      + (archived ? '### 采访摘要与核心观点' : '### Interview summary')
+      + '\n*Summary* ' + emphasis
+
+    const { root, unmount } = renderInterview(transcript)
+    const [response] = nodesWithClass(root, 'answer-text')
+    assert.equal(renderedText(response), image + ' and ' + emphasis + '\nNext line.')
+    assert.ok(response.children.some(node => node.type === 'strong' && renderedText(node) === emphasis))
+    assert.ok(response.children.some(node => node.type === 'br'))
+    assert.equal(renderedText(nodesWithClass(root, 'profile-bio')[0]), image)
+    assert.equal(renderedText(nodesWithClass(root, 'quote-item')[0]), image)
+    assert.equal(renderedText(nodesWithClass(root, 'summary-content')[0]), 'Summary ' + emphasis)
+    assert.equal(hasHtmlSinkOrMarkupElement(root), false)
     unmount()
   })
 }
