@@ -1,4 +1,5 @@
 import io
+import re
 from time import monotonic, sleep
 
 import fitz
@@ -8,6 +9,7 @@ from app import create_app
 from app.api import graph as graph_api
 from app.models.project import Project, ProjectManager
 from app.services import scenario_generator
+from app.services.ontology_generator import OntologyGenerator
 
 
 ONTOLOGY_URL = "/api/graph/ontology/generate"
@@ -261,3 +263,72 @@ def test_scenario_failure_can_retry_with_same_objective(
         "additional_context": None,
         "hypothetical": True,
     }]
+
+
+
+@pytest.mark.parametrize("source_type", ["upload", "text", "prompt"])
+def test_source_flows_send_english_ontology_instructions(graph_app, monkeypatch, source_type):
+    app, _ = graph_app
+    calls = []
+    objective = "How will residents of São Paulo respond?"
+    context = "Focus on the first week."
+
+    class SyntheticModel:
+        def chat_json(self, *, messages, **kwargs):
+            calls.append((messages, kwargs))
+            if '"scenario" field' in messages[0]["content"]:
+                return {"scenario": SOURCE.strip()}
+            return {
+                "entity_types": [{
+                    "name": "library_board",
+                    "attributes": [{"name": "focus_area", "type": "text", "description": "Area of focus"}],
+                    "examples": ["图书馆委员会"],
+                }],
+                "edge_types": [{
+                    "name": "works_with",
+                    "source_targets": [{"source": "library_board", "target": "Person"}],
+                }],
+                "analysis_summary": "A library branch opening.",
+            }
+
+    monkeypatch.setattr(scenario_generator, "LLMClient", SyntheticModel)
+    monkeypatch.setattr(graph_api, "OntologyGenerator", lambda: OntologyGenerator(SyntheticModel()))
+    form = {"source_type": source_type, "simulation_requirement": objective, "additional_context": context}
+    if source_type == "upload":
+        form["files"] = (io.BytesIO(SOURCE.strip().encode("utf-8")), "source.txt")
+    elif source_type == "text":
+        form["source_text"] = SOURCE
+
+    response = post_ontology(app.test_client(), form, locale="zh")
+    assert response.status_code == 200
+
+    assert len(calls) == (2 if source_type == "prompt" else 1)
+    if source_type == "prompt":
+        scenario_messages, _ = calls[0]
+        assert "plausible hypothetical setting" in scenario_messages[0]["content"]
+        assert "Please respond in English." in scenario_messages[0]["content"]
+        assert scenario_messages[1] == {"role": "user", "content": objective}
+
+    messages, settings = calls[-1]
+    system, user = [message["content"] for message in messages]
+    assert "Please respond in English." in system
+    assert "Return exactly 10 entity types." in system
+    assert ("eligible entities within the simulation" in system) == (source_type == "prompt")
+    assert "## Source material" in user
+    assert ("## Additional context" in user) == (source_type != "prompt")
+    assert SOURCE.strip() in user
+    assert objective in user
+    assert (context in user) == (source_type != "prompt")
+    assert not re.search(r"[\u3400-\u9fff]", system + user.replace(SOURCE.strip(), ""))
+    assert settings["temperature"] == 0.3
+    assert settings["max_tokens"] is None
+    assert settings["max_attempts"] == 2
+
+    ontology = response.json["data"]["ontology"]
+    assert [entity["name"] for entity in ontology["entity_types"]] == [
+        "LibraryBoard", "Person", "Organization",
+    ]
+    assert ontology["entity_types"][0]["attributes"][0]["name"] == "focus_area"
+    assert ontology["entity_types"][0]["examples"] == ["图书馆委员会"]
+    assert ontology["edge_types"][0]["name"] == "WORKS_WITH"
+    assert ontology["edge_types"][0]["source_targets"] == [{"source": "LibraryBoard", "target": "Person"}]
