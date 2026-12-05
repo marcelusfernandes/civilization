@@ -84,12 +84,14 @@ def test_quick_panorama_and_insight_keep_evidence_metadata(subject):
     quick = tools.quick_search(GRAPH_ID, QUESTION)
     assert quick.facts == [EDGES[0]["fact"]]
     assert EDGES[1]["fact"] not in quick.to_text()
+    assert quick.to_text().startswith(f"Search query: {QUESTION}\nRelevant results:")
     assert "document-episode" in quick.to_text()
     assert transport.operations[0] == ("search_hybrid", {"query": QUESTION, "scope": "edges", "limit": 10})
     assert {edge["evidence_status"] for edge in quick.edges} == {"current", "invalidated", "expired", "future"}
 
     panorama = tools.panorama_search(GRAPH_ID, QUESTION)
     text = panorama.to_text()
+    assert "### Statistics" in text and "Total nodes: 2" in text
     assert EDGES[0]["fact"] in text
     assert "Invalidated graph facts" in text and EDGES[1]["fact"] in text
     assert "Expired graph facts" in text and EDGES[2]["fact"] in text
@@ -100,6 +102,7 @@ def test_quick_panorama_and_insight_keep_evidence_metadata(subject):
     assert insight.evidence == [quick.edges[0]]
     assert {node["name"] for node in insight.entity_insights} == {"Ada", "Observatory"}
     assert insight.relationship_chains == ["Ada --[COLLABORATES_WITH]--> Observatory"]
+    assert "### Key entities" in insight.to_text()
     assert EDGES[1]["fact"] not in insight.to_text()
 
     historical = tools.quick_search(GRAPH_ID, "advised", as_of="2000-12-01T00:00:00Z")
@@ -142,12 +145,14 @@ def test_interview_uses_the_bound_live_simulation(subject, monkeypatch):
     monkeypatch.setattr(tools, "_select_agents_for_interview", lambda **_: (profiles, [0], "Relevant"))
     monkeypatch.setattr(tools, "_generate_interview_summary", lambda **_: "Summary")
     calls = []
+    quote = 'We called it "a shared observatory" from the start.'
+    original = "我们将继续共同研究这个问题，并在下周公布首批观测结果。"
 
     def interview(**request):
         calls.append(request)
         return {
             "success": True,
-            "result": {"results": {"twitter_0": {"response": "Live simulated reply"}, "reddit_0": {}}},
+            "result": {"results": {"twitter_0": {"response": f"Question 1: {quote}{chr(10)}{original}"}, "reddit_0": {}}},
         }
 
     monkeypatch.setattr(SimulationRunner, "interview_agents_batch", interview)
@@ -158,7 +163,13 @@ def test_interview_uses_the_bound_live_simulation(subject, monkeypatch):
     assert calls[0]["simulation_id"] == "sim_north" and calls[0]["platform"] is None
     assert calls[0]["interviews"][0]["agent_id"] == 0
     assert result.to_dict()["simulation_id"] == "sim_north"
-    assert "Live simulated reply" in result.to_text() and "live OASIS simulated" in result.to_text()
+    assert "Question X:" in calls[0]["interviews"][0]["prompt"]
+    assert "Answer in English" in calls[0]["interviews"][0]["prompt"]
+    assert set(result.interviews[0].key_quotes) == {quote, original}
+    assert f'> "{quote}"' in result.to_text()
+    assert f'> "{original}"' in result.to_text()
+    assert "Reddit response:\n(No response on this platform)" in result.to_text()
+    assert "live OASIS simulated" in result.to_text()
 
 
 @pytest.mark.parametrize("include_expired, historical", [(True, 2), (False, 0)])
@@ -189,3 +200,23 @@ def test_profile_search_normalizes_and_caps_query(subject):
     assert len(payload["query"]) == 1024
     assert "  " not in payload["query"]
     assert EDGES[0]["fact"] in context["facts"]
+
+def test_interview_tools_report_missing_profiles_and_provider_errors_in_english(subject, monkeypatch):
+    tools, _ = subject
+    monkeypatch.setattr(tools, "_load_agent_profiles", lambda _id: [])
+    no_profiles = tools.interview_agents("sim_north", QUESTION)
+    assert "(No interviews available)" in no_profiles.to_text()
+    assert no_profiles.summary == "No agent profiles are available for interviews."
+
+    profiles = [{"realname": "Ada", "username": "ada"}]
+    monkeypatch.setattr(tools, "_load_agent_profiles", lambda _id: profiles)
+    monkeypatch.setattr(tools, "_select_agents_for_interview", lambda **_: (profiles, [0], "Relevant"))
+    monkeypatch.setattr(
+        SimulationRunner, "interview_agents_batch",
+        lambda **_: {"success": False, "error": "Provider unavailable"},
+    )
+    failed = tools.interview_agents("sim_north", QUESTION, custom_questions=[QUESTION])
+    assert failed.summary == (
+        "The interview API returned an error: Provider unavailable. Check that the OASIS simulation is running."
+    )
+    assert failed.interviews == []

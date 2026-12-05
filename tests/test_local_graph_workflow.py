@@ -160,11 +160,12 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
     }), encoding="utf-8")
     reports = state / "reports"
     reports.mkdir()
+    archived_markdown = '# 已保存的报告\n\n> "研究团队建立了合作关系。"'
     (reports / "report_fixture_saved.json").write_text(json.dumps({
         "report_id": "report_fixture_saved", "simulation_id": simulation.name,
         "graph_id": legacy_graph, "status": "completed",
         "simulation_requirement": "Discuss the synthetic collaboration.",
-        "markdown_content": "# Stored fixture report",
+        "markdown_content": archived_markdown,
     }), encoding="utf-8")
     original_files = {
         path: path.read_bytes()
@@ -202,7 +203,7 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
     assert graph_id != legacy_graph
     assert terminal_task(first["task_id"])["status"] == "failed"
     assert success(backend.get(f"/api/graph/project/{original_id}"))["graph_id"] == legacy_graph
-    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == "# Stored fixture report"
+    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == archived_markdown
 
     restart()
     second = build()
@@ -401,14 +402,14 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert len(config["agent_configs"]) == 1
 
 
-    prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(prompts) == 3
+    profile_prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(profile_prompts) == 3
     north_evidence = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is None)
     south_evidence = next(edge["fact"] for edge in south_data["edges"] if edge["invalid_at"] is None)
     north_history = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is not None)
     assert north_evidence != south_evidence
-    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
-    assert all("mathematician" in prompt and org["name"] in prompt for prompt in prompts)
+    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in profile_prompts)
+    assert all("mathematician" in prompt and org["name"] in prompt for prompt in profile_prompts)
 
     assert backend.post("/api/report/generate", json={"simulation_id": simulation_id}).status_code == 409
     started = success(backend.post("/api/simulation/start", json={"simulation_id": simulation_id}))
@@ -442,10 +443,19 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert chat["response"] == north_evidence
     assert chat["sources"] == [REPORT_QUESTION]
     assert south_evidence not in report["markdown_content"]
-    prompts = [json.loads(line) for line in (state / "report-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(prompts) == 3
-    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
-    assert north_history not in prompts[0] and north_history not in prompts[-1]
+    report_prompts = [
+        json.loads(line)
+        for line in (state / "report-prompts.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    outline_prompt, findings_evidence, outcomes_evidence, chat_evidence = report_prompts
+    assert outline_prompt.startswith("Simulation conditions:")
+    for section_evidence in (findings_evidence, outcomes_evidence):
+        assert section_evidence.startswith("Observation from quick_search:")
+        assert "Observation from panorama_search:" in section_evidence
+        assert "Observation from insight_forge:" in section_evidence
+    assert chat_evidence.startswith(f"[quick_search result]\nSearch query: {REPORT_QUESTION}\n")
+    assert all(north_evidence in prompt and south_evidence not in prompt for prompt in report_prompts)
+    assert north_history not in outline_prompt and north_history not in chat_evidence
 
     stats = success(backend.post("/api/report/tools/statistics", json={"graph_id": north_graph}))
     assert stats["total_nodes"] == north_data["node_count"]
