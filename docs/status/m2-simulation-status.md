@@ -66,4 +66,4 @@ Legacy recovery preserves the original project and its saved report artifacts an
 
 ## Notes
 
-The [English README](../../README.md) and [Chinese README](../../README-ZH.md) describe the delivered local Graphiti workflow and model-dependent simulation behavior. The decision index at [docs/decisions/README.md](../decisions/README.md) lists ADR 0001; no index or README changes were needed.
+At the milestone close, the [English README](../../README.md) and the now-retired [Chinese README](https://github.com/marcelusfernandes/civilization/blob/c13e8d0ea98efbfcec04c5ba45bdc8492d2a9fa6/README-ZH.md) described the delivered local Graphiti workflow and model-dependent simulation behavior. The decision index at [docs/decisions/README.md](../decisions/README.md) lists ADR 0001; no index or README changes were needed.

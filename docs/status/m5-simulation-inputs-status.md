@@ -25,6 +25,6 @@ This snapshot covers [milestone #5](https://github.com/marcelusfernandes/civiliz
 
 ## Decisions and follow-ups
 
-[ADR 0001](../decisions/adr/0001-graphiti-runtime.md) continues to govern the private Graphiti service. The existing English and Chinese instructions cover all three modes and the additional model call.
+[ADR 0001](../decisions/adr/0001-graphiti-runtime.md) continues to govern the private Graphiti service. At the milestone close, the English and Chinese instructions covered all three modes and the additional model call. The current instructions are in the [README](../../README.md).
 
 The localization follow-up from PR #52 was addressed in PR #55. The [model client](../../backend/app/utils/llm_client.py) requires a top-level JSON object. A local HTTP test confirmed that both a list and `null` returned HTTP 502 with `scenario_generation_failed`. No review findings remain open.

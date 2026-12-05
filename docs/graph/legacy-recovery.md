@@ -13,7 +13,7 @@ finds readable report text associated with a saved simulation, select the report
 to read it directly from disk. The home page history and saved report bookmarks
 also open completed reports with retained Markdown when replay logs are missing.
 
-For service startup and database restore, see the [private runtime guide](private-runtime.md) and [Neo4j backup instructions](local-neo4j.md#backup-and-restore). Read the [Chinese recovery notes](setup-zh.md#旧项目恢复).
+For service startup and database restore, see the [private runtime guide](private-runtime.md) and [Neo4j backup instructions](local-neo4j.md#backup-and-restore).
 
 ## Create and recover a copy
 

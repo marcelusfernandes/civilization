@@ -1,6 +1,6 @@
 # Civilization
 
-[English](README.md) · [中文](README-ZH.md) · [License](LICENSE)
+[License](LICENSE)
 
 Civilization simulates how people and organizations might respond to a change. Describe what you want to explore in **Simulation Requirement** and choose a source on the home page.
 
@@ -12,7 +12,7 @@ Select **Start Engine**. The ontology step shows the objective with the saved pa
 
 For example, supply a proposed fare change and ask *How would commuters, transit operators and local businesses respond during the first 48 hours?* Compare what the simulated agents post, read the report and interview individual agents. The results describe a possible scenario and depend on the source material and model.
 
-![Civilization home screen with the simulation setup form](static/image/civilization-en.png)
+![Civilization home page showing the three source options, the simulation requirement field and the Start Engine button](static/image/civilization-en.png)
 
 ## How a simulation works
 
@@ -26,35 +26,18 @@ The [synthetic consumer panel proposal](docs/synthetic-consumers.md) describes a
 
 ## Local setup
 
-Use Node.js 22.12 or later in the 22.x series, npm, Python 3.11 and uv. Run the following commands from the repository root.
+Use Docker Compose 2.24 or later, Node.js 22.12 or later in the 22.x series, npm, Python 3.11 and uv.
 
 ```sh
 git clone https://github.com/marcelusfernandes/civilization.git
 cd civilization
-[ -e .env ] || cp .env.example .env
 ```
 
-In PowerShell, use `if (-not (Test-Path .env)) { Copy-Item .env.example .env }` for the last command. Edit the local `.env` before starting the services.
+Follow the [configuration instructions](docs/graph/private-runtime.md#configure-the-application-and-private-service) to set up the application model, Graphiti models and local credentials. Then follow [native development](docs/graph/private-runtime.md#native-development) to start Neo4j, Graphiti and the app.
 
-| Setting | Purpose |
-| --- | --- |
-| `LLM_API_KEY` | API key for a provider with an OpenAI-compatible chat endpoint |
-| `LLM_BASE_URL` | Base URL supplied by the provider |
-| `LLM_MODEL_NAME` | Model identifier supported by that endpoint |
-| `LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL`, `LLM_BOOST_MODEL_NAME` | Optional second provider for the Reddit side of parallel runs. Leave all three commented out to use the main provider for both platforms. |
+The app and Graphiti can send source text or simulated activity to the configured model providers. Use material you have permission to share and start with a small number of rounds to check usage and cost.
 
-Neo4j stores the graph locally. The application uses its chat model for ontology, simulation and reports. Graphiti uses separately configured generation and embedding endpoints, which may be hosted externally. Source text and simulated activity can be sent to those model services. Use material you have permission to share. Start with a small number of rounds to check usage and cost.
-
-Start Neo4j and the private graph service using the [native setup instructions](docs/graph/private-runtime.md#native-development).
-
-```sh
-uv sync --project backend --python 3.11 --locked
-npm ci
-npm ci --prefix frontend
-npm run dev
-```
-
-Open [Civilization](http://localhost:3000) and check the [backend health endpoint](http://localhost:5001/health). Use the language selector in the header to switch between English and Chinese. To run the two services separately, use `npm run frontend` and `npm run backend`.
+Open [Civilization](http://localhost:3000) and check the [backend health endpoint](http://localhost:5001/health). To run the two services separately, use `npm run frontend` and `npm run backend`.
 
 ## Docker
 
@@ -67,8 +50,8 @@ The [image workflow](.github/workflows/docker-image.yml) publishes `ghcr.io/marc
 | Command | What it checks |
 | --- | --- |
 | `npm run build` | Vue production build |
-| `uv run --project backend python -m pytest backend/tests tests -q` | Backend behavior and repository tooling |
-| `uv run --project backend python scripts/star_history.py check` | Local chart data and generated SVGs |
+| `uv run --project backend --locked python -m pytest backend/tests tests -q` | Backend behavior and repository tooling |
+| `uv run --project backend --locked python scripts/star_history.py check` | Local chart data and generated SVGs |
 
 The [Star History workflow](.github/workflows/update-star-history.yml) records this repository’s aggregate star count on the first and sixteenth of each month. Automated pull requests require GitHub Actions permission to create pull requests. A maintainer reviews and merges them.
 

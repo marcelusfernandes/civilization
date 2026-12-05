@@ -11,7 +11,7 @@ reports and create a new local copy from retained source.
 
 Use Docker Compose 2.24 or later for Neo4j. For native development also
 install Node.js 22.12 or later in the 22.x series, Python 3.11 and uv. Run setup
-commands from the repository root. See the [Chinese guide](setup-zh.md).
+commands from the repository root.
 
 Create the example files only if they are missing.
 
@@ -37,6 +37,10 @@ Neo4j stores graph data locally. The app and Graphiti send text or activity
 to the configured model endpoints, which can be external. Use credentials valid
 for each endpoint and model. Both endpoints can share a provider if it supports
 both APIs.
+
+For parallel simulations, optionally configure a separate Reddit model with
+`LLM_BOOST_API_KEY`, `LLM_BOOST_BASE_URL` and `LLM_BOOST_MODEL_NAME` in `.env`.
+Leave all three commented out to use the main provider for both platforms.
 
 For a new database, generate missing secrets using the Linux or PowerShell example below.
 These commands create only missing files and print no credentials.
@@ -157,8 +161,9 @@ The ontology step shows the original requirement with **Pasted source context**
 or **AI-generated assumptions**. Graph retries read the saved text. If scenario
 generation fails, you can retry or edit the same requirement.
 
-The app saves the graph ID and provider before ingesting the first chunk. Open
-the project again to continue a build interrupted by an application restart.
+The app saves the graph ID and provider before ingesting the first chunk. Reopen
+the project to track an active build or continue a build interrupted by an
+application restart.
 Use **Retry graph build** after a failed task. The service validates the saved
 manifest and resumes from its last committed episode. Retry with the original
 chunk settings. A force rebuild deletes the old graph and uses a fresh ID.
@@ -290,13 +295,13 @@ uv run --project backend --locked python -m pytest tests/test_local_graph_workfl
 docker stop $neo4j
 ```
 
-In English and Chinese, the browser retries a failed scenario generation,
+The browser retries a failed scenario generation,
 reopens the project, and verifies that the saved assumptions and objective are
 still visible. It also uploads the North and South fixture documents, builds each graph
 and renders two entities and their relationship. It retries a failed ingestion,
 reloads while a write is paused, opens an agent profile, picks a round limit and
-runs both simulated platforms. The English run has memory disabled and adds
-zero activity episodes. The Chinese run has memory enabled and adds two. While
+runs both simulated platforms. One run has memory disabled and adds zero
+activity episodes. The other run has memory enabled and adds two. While
 a final write is paused, the report button stays disabled. Both runs complete a
 report, compare Quick Search, Panorama Search and Insight Forge against the
 original tool output, and ask “Which partnership took shape?” through the
