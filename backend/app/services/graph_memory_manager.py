@@ -28,12 +28,12 @@ class GraphMemoryManager:
             updater.start()
             cls._updaters[simulation_id] = updater
 
-            logger.info(f"创建图谱记忆更新器: simulation_id={simulation_id}, graph_id={graph_id}")
+            logger.info(f"Started graph memory writer for simulation {simulation_id} on graph {graph_id}")
             return updater
 
     @classmethod
     def get_updater(cls, simulation_id: str) -> LocalGraphMemoryUpdater | None:
-        """获取模拟的更新器"""
+        """Find the writer for a simulation."""
         with cls._lock:
             return cls._updaters.get(simulation_id)
 
@@ -76,7 +76,7 @@ class GraphMemoryManager:
 
     @classmethod
     def stop_updater(cls, simulation_id: str):
-        """停止并移除模拟的更新器"""
+        """Drain and remove the writer for a simulation."""
         with cls._lock:
             updater = cls._updaters.get(simulation_id)
         if updater is None:
@@ -88,4 +88,4 @@ class GraphMemoryManager:
         with cls._lock:
             if cls._updaters.get(simulation_id) is updater:
                 cls._updaters.pop(simulation_id, None)
-        logger.info(f"已停止图谱记忆更新器: simulation_id={simulation_id}")
+        logger.info(f"Stopped graph memory writer for simulation {simulation_id}")
