@@ -218,3 +218,41 @@ test('interview replay supports English and archived labels without altering res
     assert.deepEqual(interview.quotes, [quote])
   }
 })
+
+test('interview replay keeps marker-like text inside an answer and respects the Reddit placeholder', () => {
+  for (const [twitter, reddit, quoteHeading, placeholder] of [
+    ['Twitter response:', 'Reddit response:', '**Key quotes:**', '(No response on this platform)'],
+    ['【Twitter平台回答】', '【Reddit平台回答】', '**关键引言:**', '（该平台未获得回复）']
+  ]) {
+    const transcript = [
+      'The article was titled **Key quotes for tomorrow**. El observatorio seguirá aquí.',
+      'The draft used ' + quoteHeading + ' as a label.',
+      quoteHeading + ' was also a draft title.',
+      reddit + ' appeared in the article.',
+      'The appendix mentions #### Interview #2: Ada and ### Interview summary for tomorrow.'
+    ].join('\n')
+    const quote = 'El observatorio seguirá aquí.'
+    const result = parseInterview([
+      '#### Interview #1: Ada',
+      '**Ada** (Astronomer)',
+      '**Q:** What did the article say?',
+      '**A:** ' + twitter,
+      transcript,
+      '',
+      reddit,
+      placeholder,
+      '',
+      quoteHeading,
+      '> "' + quote + '"',
+      '---',
+      '### Interview summary',
+      'Ada discussed the article.'
+    ].join('\n'))
+
+    assert.equal(result.interviews.length, 1)
+    const [interview] = result.interviews
+    assert.equal(interview.twitterAnswer, transcript)
+    assert.equal(interview.redditAnswer, placeholder)
+    assert.deepEqual(interview.quotes, [quote])
+  }
+})

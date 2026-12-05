@@ -174,8 +174,9 @@ export function parseInterview(source) {
       }
     }
 
-    const transcripts = text.split(/^### (?:Interview summary|采访摘要与核心观点)$/m)[0]
-    const interviewBlocks = transcripts.split(/#### (?:Interview|采访) #\d+:/).slice(1)
+    const summaryHeading = text.match(/^### (?:Interview summary|采访摘要与核心观点)[ \t]*$/m)
+    const transcripts = text.slice(0, summaryHeading?.index)
+    const interviewBlocks = transcripts.split(/^#### (?:Interview|采访) #\d+:/m).slice(1)
 
     interviewBlocks.forEach((block, index) => {
       const interview = {
@@ -207,25 +208,27 @@ export function parseInterview(source) {
         interview.bio = bioMatch[1].trim()
       }
 
-      const qMatch = block.match(/\*\*Q:\*\*\s*([\s\S]*?)(?=\n\n\*\*A:\*\*|\*\*A:\*\*)/)
+      const qMatch = block.match(/^\*\*Q:\*\*[ \t]*([\s\S]*?)(?=\n\*\*A:\*\*)/m)
       if (qMatch) {
         const questionText = qMatch[1].trim()
         const questions = questionText.replace(/^\d+\.\s+/, '').split(/\n\d+\.\s+/)
         interview.questions = questions.map(question => question.trim()).filter(Boolean)
       }
 
-      const answerMatch = block.match(/\*\*A:\*\*\s*([\s\S]*?)(?=\*\*(?:Key quotes|关键引言)|$)/)
+      const quoteHeading = block.match(/^\*\*(?:Key quotes|关键引言):\*\*[ \t]*$/m)
+      const answerBlock = block.slice(0, quoteHeading?.index)
+      const answerMatch = answerBlock.match(/^\*\*A:\*\*[ \t]*([\s\S]*)/m)
       if (answerMatch) {
         const answerText = answerMatch[1].replace(/\n---\s*$/, '').trim()
 
-        const twitterMatch = answerText.match(/(?:^|\n)(?:Twitter response:|【Twitter平台回答】)\n?([\s\S]*?)(?=\n(?:Reddit response:|【Reddit平台回答】)|$)/)
-        const redditMatch = answerText.match(/(?:^|\n)(?:Reddit response:|【Reddit平台回答】)\n?([\s\S]*?)$/)
+        const twitterMatch = answerText.match(/^(?:Twitter response:|【Twitter平台回答】)[ \t]*$/m)
+        const redditMatch = answerText.match(/^(?:Reddit response:|【Reddit平台回答】)[ \t]*$/m)
 
         if (twitterMatch) {
-          interview.twitterAnswer = twitterMatch[1].trim()
+          interview.twitterAnswer = answerText.slice(twitterMatch.index + twitterMatch[0].length, redditMatch?.index).trim()
         }
         if (redditMatch) {
-          interview.redditAnswer = redditMatch[1].trim()
+          interview.redditAnswer = answerText.slice(redditMatch.index + redditMatch[0].length).trim()
         }
 
         if (!twitterMatch && redditMatch) {
@@ -243,9 +246,8 @@ export function parseInterview(source) {
         }
       }
 
-      const quotesMatch = block.match(/\*\*(?:Key quotes|关键引言):\*\*\n([\s\S]*?)(?=\n---|\n####|$)/)
-      if (quotesMatch) {
-        const quotesText = quotesMatch[1]
+      if (quoteHeading) {
+        const quotesText = block.slice(quoteHeading.index + quoteHeading[0].length)
 
         interview.quotes = [...quotesText.matchAll(/^> (.*)$/gm)]
           .map(([, quote]) => quote.replace(/^"(.*)"$|^“(.*)”$|^「(.*)」$/, '$1$2$3').trim())
@@ -257,9 +259,8 @@ export function parseInterview(source) {
       }
     })
 
-    const summaryMatch = text.match(/### (?:Interview summary|采访摘要与核心观点)\n([\s\S]*?)$/)
-    if (summaryMatch) {
-      result.summary = summaryMatch[1].trim()
+    if (summaryHeading) {
+      result.summary = text.slice(summaryHeading.index + summaryHeading[0].length).trim()
     }
   } catch (e) {
     console.warn('Parse interview failed:', e)
