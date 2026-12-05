@@ -284,12 +284,13 @@ export function splitAnswerByQuestions(answerText, questionCount) {
 
   const named = [...answerText.matchAll(/^(?:Question\s+|问题)(\d+)[:：][ \t]*/gmi)]
   const matches = named.length ? named : [...answerText.matchAll(/^(\d+)\.[ \t]+/gm)]
-  if (matches.length <= 1) {
-    return [answerText.slice(matches[0] ? matches[0].index + matches[0][0].length : 0).trim() || answerText]
-  }
+  if (!matches.length) return [answerText]
 
-  const parts = matches.map((match, index) =>
-    answerText.slice(match.index + match[0].length, matches[index + 1]?.index).trim()
-  )
+  const parts = Array(questionCount).fill('')
+  for (const [index, match] of matches.entries()) {
+    const questionIndex = Number(match[1]) - 1
+    if (questionIndex < 0 || questionIndex >= questionCount) continue
+    parts[questionIndex] = answerText.slice(match.index + match[0].length, matches[index + 1]?.index).trim()
+  }
   return parts.some(Boolean) ? parts : [answerText]
 }
