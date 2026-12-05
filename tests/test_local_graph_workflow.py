@@ -160,11 +160,12 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
     }), encoding="utf-8")
     reports = state / "reports"
     reports.mkdir()
+    archived_markdown = '# 已保存的报告\n\n> "研究团队建立了合作关系。"'
     (reports / "report_fixture_saved.json").write_text(json.dumps({
         "report_id": "report_fixture_saved", "simulation_id": simulation.name,
         "graph_id": legacy_graph, "status": "completed",
         "simulation_requirement": "Discuss the synthetic collaboration.",
-        "markdown_content": "# Stored fixture report",
+        "markdown_content": archived_markdown,
     }), encoding="utf-8")
     original_files = {
         path: path.read_bytes()
@@ -202,7 +203,7 @@ def test_legacy_copy_can_fail_retry_and_roll_back_without_changing_original(serv
     assert graph_id != legacy_graph
     assert terminal_task(first["task_id"])["status"] == "failed"
     assert success(backend.get(f"/api/graph/project/{original_id}"))["graph_id"] == legacy_graph
-    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == "# Stored fixture report"
+    assert success(backend.get("/api/report/report_fixture_saved"))["markdown_content"] == archived_markdown
 
     restart()
     second = build()
@@ -402,7 +403,10 @@ def test_two_project_upload_restart_resume_and_delete(servers):
 
 
     prompts = [json.loads(line) for line in (state / "profile-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(prompts) == 3
+    assert len(prompts) == 4
+    assert "Simulation conditions:" in prompts[0]
+    assert "Observation from quick_search:" in prompts[1]
+    assert "Search query:" in prompts[-1]
     north_evidence = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is None)
     south_evidence = next(edge["fact"] for edge in south_data["edges"] if edge["invalid_at"] is None)
     north_history = next(edge["fact"] for edge in north_data["edges"] if edge["invalid_at"] is not None)
@@ -443,7 +447,10 @@ def test_two_project_upload_restart_resume_and_delete(servers):
     assert chat["sources"] == [REPORT_QUESTION]
     assert south_evidence not in report["markdown_content"]
     prompts = [json.loads(line) for line in (state / "report-prompts.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(prompts) == 3
+    assert len(prompts) == 4
+    assert "Simulation conditions:" in prompts[0]
+    assert "Observation from quick_search:" in prompts[1]
+    assert "Search query:" in prompts[-1]
     assert all(north_evidence in prompt and south_evidence not in prompt for prompt in prompts)
     assert north_history not in prompts[0] and north_history not in prompts[-1]
 

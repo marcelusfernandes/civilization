@@ -187,7 +187,11 @@ def serve_backend(port: int, service_port: int, state: Path, token_file: Path, s
             return {"scenario": GENERATED_SCENARIO}
         if '"evidence_status"' in prompt:
             record_report_prompt(prompt)
-            return {"title": "Synthetic report", "summary": "", "sections": [{"title": "Findings"}]}
+            return {
+                "title": "Synthetic report",
+                "summary": "Synthetic simulation findings.",
+                "sections": [{"title": "Findings"}, {"title": "Projected Outcomes"}],
+            }
         if REPORT_QUESTION in prompt and "sub_queries" in messages[0]["content"]:
             return {"sub_queries": ["Research alliance"]}
         return deepcopy(ONTOLOGY)
