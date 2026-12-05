@@ -1,0 +1,110 @@
+{
+  "text": {
+    "backend/app/api/simulation.py": {
+      "lines": 1,
+      "sha256": "939c66897486654b7ed45350805b231014cbebfc270dbd15553025aad1d5adb1",
+      "reason": "Recognize interview questions already prefixed by older clients."
+    },
+    "backend/app/services/_historical_graph_activity.py": {
+      "lines": 39,
+      "sha256": "dd34aa7dc53b20696b004e09424b6985bcf615c92b8ac39cb7c32ea541aad3df",
+      "reason": "Reconstruct the exact historical activity text to verify existing receipt hashes."
+    },
+    "backend/app/services/graphiti_report_tools.py": {
+      "lines": 1,
+      "sha256": "6e0e71d7fcc4f3d7abfe661758d1e5f6f5550061ce366828d81340dad2574c58",
+      "reason": "Parse numbered questions in archived report-agent output."
+    },
+    "backend/app/services/oasis_profile_generator.py": {
+      "lines": 4,
+      "sha256": "1dcc486596390853edb1b70157fe2ae34a5f641f5c8f4f23832683628b73e1b6",
+      "reason": "Normalize gender values in archived or external profiles."
+    },
+    "backend/tests/test_english_api_diagnostics.py": {
+      "lines": 11,
+      "sha256": "c7935fc01160e25f1899b2e79a8bb316f53a7764f81b394f15b449e8e251b89e",
+      "reason": "Exercise multilingual API input and previously prefixed interview questions."
+    },
+    "backend/tests/test_generator_prompts.py": {
+      "lines": 6,
+      "sha256": "1311830dffd101412d8c8c6a0f4898d514ba3f42038d2701d540baf099f94457",
+      "reason": "Capture English generator instructions while preserving multilingual source and profile fields."
+    },
+    "backend/tests/test_graph_simulation_barrier.py": {
+      "lines": 6,
+      "sha256": "7d3c21870c34981fa2797c17f7649d66af2dc35a1e1f559f647c00ef14bef935",
+      "reason": "Load archived run state and action history without changing stored data."
+    },
+    "backend/tests/test_graph_sources.py": {
+      "lines": 3,
+      "sha256": "e0c7098d67470075ff4b3efed12f73ce9118d420913656e30b91f618f8e02df5",
+      "reason": "Preserve multilingual source text and ontology examples."
+    },
+    "backend/tests/test_graph_sync.py": {
+      "lines": 4,
+      "sha256": "52b77cc5cbe7624926c1fb27c4e9fb8a05f1f59112a94683135cd596639d22f9",
+      "reason": "Replay historical receipts and preserve multilingual action content."
+    },
+    "backend/tests/test_graphiti_report_tools.py": {
+      "lines": 1,
+      "sha256": "7ae73ae14cbcde34a2a49a68eec5d8038661db787c4a4b0b5bb6381a97b1e81f",
+      "reason": "Preserve archived evidence verbatim."
+    },
+    "backend/tests/test_profile_field_normalization.py": {
+      "lines": 17,
+      "sha256": "d1868eed0c2aa69ffccd0aef9b147fdb83e9d1a3ea9a1c059ee3b4b2f9051d8b",
+      "reason": "Normalize nested multilingual profile input without translating it."
+    },
+    "backend/tests/test_report_storage.py": {
+      "lines": 2,
+      "sha256": "ddc270f7e8afc4cd2da1a135233ff4d94fcca3db94f319b5edb8dc05a9acf679",
+      "reason": "Round-trip archived Unicode report Markdown and chat history."
+    },
+    "frontend/src/components/Step4Report.vue": {
+      "lines": 3,
+      "sha256": "9f5d5f0b2ff81efde584aed7fc593c45335e787bbbfef0cc84fda223e18ef355",
+      "reason": "Recognize historical severity and final-answer markers when displaying saved reports."
+    },
+    "frontend/src/components/prepareStage.js": {
+      "lines": 3,
+      "sha256": "048d0d9e3c6f08ab7219231945c39bc4ea5fc483a94411c99f33fb9223d4cec4",
+      "reason": "Map historical preparation stage names to English stage labels."
+    },
+    "frontend/src/components/reportEvidence.js": {
+      "lines": 36,
+      "sha256": "ff8c81bef33724b9cf9a1217161b54f322ca46b3d66fec1a1ea65439dadd7f40",
+      "reason": "Parse archived graph and interview tool output."
+    },
+    "frontend/tests/englishUi.test.js": {
+      "lines": 5,
+      "sha256": "044e0a6e0f5d730912baf299a8f10546aba3d4b37ad74224db5d6a0de96ab47e",
+      "reason": "Verify historical stage aliases and preserve multilingual graph entity labels."
+    },
+    "frontend/tests/interviewDisplay.test.js": {
+      "lines": 9,
+      "sha256": "74d9981a342722a33d2775ca87735b1c3d7990fb6e4522d7f745be35c1a993aa",
+      "reason": "Verify archived interview labels and placeholders in replay."
+    },
+    "frontend/tests/pendingUpload.test.js": {
+      "lines": 1,
+      "sha256": "3e7f6af830b99850396f26db7e7b2a279f3c4a8f10e9f0e6676fa883f93c4979",
+      "reason": "Preserve multilingual source text across upload-mode changes."
+    },
+    "frontend/tests/reportEvidence.test.js": {
+      "lines": 24,
+      "sha256": "c325ddbc66e841b3cf411b0bfd750a8369f4d866a4852a65a73d6a60a0151a79",
+      "reason": "Exercise saved report evidence and multilingual interview replay."
+    },
+    "tests/test_local_graph_workflow.py": {
+      "lines": 1,
+      "sha256": "90e1b986840e81eeaaff38d247d3df818186d2988f1fd9a762d5af765c89f8cb",
+      "reason": "Verify that legacy project recovery preserves saved Unicode report Markdown."
+    }
+  },
+  "binary": {
+    "static/image/civilization-en.png": {
+      "sha256": "c94e499c566a610c38dfe931ad55dc3496cb7d0e0bcd7982cdc174c6111e1352",
+      "reason": "Visually reviewed README screenshot. All text visible in the image is English."
+    }
+  }
+}

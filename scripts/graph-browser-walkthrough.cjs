@@ -77,6 +77,62 @@ async function verifyScenarioRecovery(page) {
   await assumptions.getByText(question, { exact: true }).waitFor()
 }
 
+async function fixtureContext(browser, savedLocale) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    serviceWorkers: 'block',
+    ...(savedLocale === undefined ? {} : {
+      storageState: {
+        cookies: [],
+        origins: [{ origin: app, localStorage: [{ name: 'locale', value: savedLocale }] }]
+      }
+    })
+  })
+  await context.route('**/*', route => {
+    const { origin } = new URL(route.request().url())
+    if (origin === app || origin === api) return route.continue()
+    return route.abort()
+  })
+  return context
+}
+
+async function verifyEnglishNavigation(browser) {
+  const legacyProjects = api + '/api/graph/project/legacy'
+  for (const savedLocale of [undefined, 'en', 'zh', 'zh-CN', 'invalid']) {
+    const context = await fixtureContext(browser, savedLocale)
+    try {
+      const page = await context.newPage()
+      const pageErrors = []
+      page.on('pageerror', error => pageErrors.push(error.message))
+      await page.route(legacyProjects, route => route.fulfill({
+        status: 503,
+        headers: { 'access-control-allow-origin': app },
+        json: { success: false, error: 'Synthetic legacy-list failure' }
+      }))
+      const navigate = [() => page.goto(app), () => page.reload()]
+      for (const openHome of navigate) {
+        const [request] = await Promise.all([
+          page.waitForRequest(request => request.url() === legacyProjects && request.method() === 'GET'),
+          openHome()
+        ])
+        assert.equal(await request.headerValue('accept-language'), 'en')
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en')
+        assert.equal(await page.evaluate(() => localStorage.getItem('locale')), 'en')
+        assert.equal(await page.locator('.language-switcher').count(), 0)
+        const start = page.getByRole('button', { name: strings.home.startEngine })
+        await page.getByRole('alert').filter({ hasText: strings.legacyRecovery.listFailed }).waitFor()
+        await page.getByRole('radio', { name: strings.home.sourcePrompt }).check()
+        await start.click()
+        await page.getByRole('alert').filter({ hasText: strings.api.requireSimulationRequirement }).waitFor()
+      }
+      assert.deepEqual(pageErrors, [])
+      console.log('Locale ' + (savedLocale ?? 'fresh') + ': English navigation and errors before and after reload')
+    } finally {
+      await context.close()
+    }
+  }
+}
+
 async function run() {
   const browser = await chromium.launch({
     executablePath: process.env.CIV_UI_CHROME,
@@ -84,43 +140,15 @@ async function run() {
   })
   try {
     assert.match(await (await fetch(app)).text(), /<html lang="en">/)
-    const variants = [
-      { name: 'memory-off', enabled: false },
-      { name: 'memory-on', enabled: true, savedLocale: 'zh' },
-      { name: 'regional-chinese', savedLocale: 'zh-CN' },
-      { name: 'invalid-locale', savedLocale: 'invalid' }
-    ]
-    for (const { name, enabled, savedLocale } of variants) {
-      const context = await browser.newContext({
-        viewport: { width: 1440, height: 1000 },
-        serviceWorkers: 'block'
-      })
-      if (savedLocale !== undefined) {
-        await context.addInitScript(locale => localStorage.setItem('locale', locale), savedLocale)
-      }
-      await context.route('**/*', route => {
-        const { origin } = new URL(route.request().url())
-        if (origin === app || origin === api) return route.continue()
-        return route.abort()
-      })
+    await verifyEnglishNavigation(browser)
+    for (const enabled of [false, true]) {
+      const name = enabled ? 'memory-on' : 'memory-off'
+      const context = await fixtureContext(browser)
       const page = await context.newPage()
       page.setDefaultTimeout(45000)
       const pageErrors = []
       page.on('pageerror', error => pageErrors.push(error.message))
-      const initialRequest = page.waitForRequest(request =>
-        request.url() === api + '/api/graph/project/legacy'
-      )
       await page.goto(app)
-      await page.getByRole('button', { name: strings.home.startEngine }).waitFor()
-      assert.equal(await (await initialRequest).headerValue('accept-language'), 'en')
-      assert.equal(await page.locator('.language-switcher').count(), 0)
-      assert.equal(await page.locator('html').getAttribute('lang'), 'en')
-      assert.equal(await page.evaluate(() => localStorage.getItem('locale')), 'en')
-      if (enabled === undefined) {
-        assert.deepEqual(pageErrors, [])
-        await context.close()
-        continue
-      }
       await verifyScenarioRecovery(page)
       console.log(name + ': scenario failure, objective retention, retry and reopening passed')
       await page.goto(app)

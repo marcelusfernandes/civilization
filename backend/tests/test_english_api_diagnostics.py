@@ -13,13 +13,16 @@ from app.services.simulation_manager import SimulationManager
 from app.services.simulation_runner import RunnerStatus
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+@pytest.fixture(params=[None, "zh", "zh-CN"], ids=["headerless", "zh", "zh-CN"])
+def client(tmp_path, monkeypatch, request):
     monkeypatch.setattr(ProjectManager, "PROJECTS_DIR", str(tmp_path / "projects"))
     monkeypatch.setattr(SimulationManager, "SIMULATION_DATA_DIR", str(tmp_path / "simulations"))
     app = create_app()
     app.config.update(TESTING=True)
-    return app.test_client()
+    client = app.test_client()
+    if request.param is not None:
+        client.environ_base["HTTP_ACCEPT_LANGUAGE"] = request.param
+    return client
 
 
 @pytest.fixture
@@ -51,7 +54,7 @@ def _project(status):
     return project
 
 
-def test_headerless_graph_build_progress_and_service_timeout(client, queued_workers, monkeypatch):
+def test_english_graph_build_progress_and_service_timeout(client, queued_workers, monkeypatch):
     project = _project(ProjectStatus.ONTOLOGY_GENERATED)
     monkeypatch.setattr(graph_api, "_local_graph_client", lambda graph_id: object())
 
@@ -80,7 +83,7 @@ def test_headerless_graph_build_progress_and_service_timeout(client, queued_work
     assert "timed out" in data["message"]
 
 
-def test_headerless_prepare_progress_and_failure(client, queued_workers, monkeypatch):
+def test_english_prepare_progress_and_failure(client, queued_workers, monkeypatch):
     project = _project(ProjectStatus.GRAPH_COMPLETED)
     manager = SimulationManager()
     state = manager.create_simulation(project_id=project.project_id, graph_id=project.graph_id)
@@ -113,7 +116,7 @@ def test_headerless_prepare_progress_and_failure(client, queued_workers, monkeyp
     assert data["error"] == "Profile generation is unavailable"
 
 
-def test_headerless_interview_timeout_preserves_question(client, monkeypatch):
+def test_english_interview_timeout_preserves_question(client, monkeypatch):
     monkeypatch.setattr(simulation_api.SimulationRunner, "check_env_alive", lambda _: True)
 
     def interview(**kwargs):
@@ -132,7 +135,7 @@ def test_headerless_interview_timeout_preserves_question(client, monkeypatch):
     assert response.json["error"] == "Interview response timed out: The simulator did not reply"
 
 
-def test_headerless_report_progress_and_failure(client, queued_workers, monkeypatch):
+def test_english_report_progress_and_failure(client, queued_workers, monkeypatch):
     project = _project(ProjectStatus.GRAPH_COMPLETED)
     state = SimulationManager().create_simulation(project_id=project.project_id, graph_id=project.graph_id)
     monkeypatch.setattr(
