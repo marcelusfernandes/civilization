@@ -1,30 +1,30 @@
-"""\n配置管理\n统一从项目根目录的 .env 文件加载配置\n"""
+"""\nConfiguration management.\nLoad configuration from the project root's .env file.\n"""
 
 import os
 from dotenv import load_dotenv
 
-# 加载项目根目录的 .env 文件
-# 路径: Civilization/.env (相对于 backend/app/config.py)
+# Load the .env file from the project root.
+# Path relative to this module: Civilization/.env.
 project_root_env = os.path.join(os.path.dirname(__file__), '../../.env')
 
 if os.path.exists(project_root_env):
     load_dotenv(project_root_env, override=True)
 else:
-    # 如果根目录没有 .env，尝试加载环境变量（用于生产环境）
+    # Fall back to environment variables if the root .env file is missing, as in production.
     load_dotenv(override=True)
 
 
 class Config:
-    """Flask配置类"""
+    """Flask configuration."""
     
-    # Flask配置
+    # Flask configuration
     SECRET_KEY = os.environ.get('SECRET_KEY', 'civilization-secret-key')
     DEBUG = os.environ.get('FLASK_DEBUG', 'False').lower() == 'true'
     
-    # JSON配置 - 禁用ASCII转义，让中文直接显示
+    # Disable ASCII escaping to preserve Unicode in JSON.
     JSON_AS_ASCII = False
     
-    # LLM配置（统一使用OpenAI格式）
+    # LLM configuration (OpenAI-compatible)
     LLM_API_KEY = os.environ.get('LLM_API_KEY')
     LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'https://api.openai.com/v1')
     LLM_MODEL_NAME = os.environ.get('LLM_MODEL_NAME', 'gpt-4o-mini')
@@ -35,20 +35,20 @@ class Config:
     GRAPH_SERVICE_TOKEN_FILE = os.environ.get('GRAPH_SERVICE_TOKEN_FILE')
     GRAPH_SERVICE_TIMEOUT = os.environ.get('GRAPH_SERVICE_TIMEOUT', '65')
     
-    # 文件上传配置
+    # File upload configuration
     MAX_CONTENT_LENGTH = 50 * 1024 * 1024  # 50MB
     UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), '../uploads')
     ALLOWED_EXTENSIONS = {'pdf', 'md', 'txt', 'markdown'}
     
-    # 文本处理配置
-    DEFAULT_CHUNK_SIZE = 500  # 默认切块大小
-    DEFAULT_CHUNK_OVERLAP = 50  # 默认重叠大小
+    # Text processing configuration
+    DEFAULT_CHUNK_SIZE = 500  # Default chunk size
+    DEFAULT_CHUNK_OVERLAP = 50  # Default chunk overlap
     
-    # OASIS模拟配置
+    # OASIS simulation configuration
     OASIS_DEFAULT_MAX_ROUNDS = int(os.environ.get('OASIS_DEFAULT_MAX_ROUNDS', '10'))
     OASIS_SIMULATION_DATA_DIR = os.path.join(os.path.dirname(__file__), '../uploads/simulations')
     
-    # OASIS平台可用动作配置
+    # Available actions on the OASIS platforms
     OASIS_TWITTER_ACTIONS = [
         'CREATE_POST', 'LIKE_POST', 'REPOST', 'FOLLOW', 'DO_NOTHING', 'QUOTE_POST'
     ]
@@ -58,17 +58,17 @@ class Config:
         'TREND', 'REFRESH', 'DO_NOTHING', 'FOLLOW', 'MUTE'
     ]
     
-    # Report Agent配置
+    # Report agent configuration
     REPORT_AGENT_MAX_TOOL_CALLS = int(os.environ.get('REPORT_AGENT_MAX_TOOL_CALLS', '5'))
     REPORT_AGENT_MAX_REFLECTION_ROUNDS = int(os.environ.get('REPORT_AGENT_MAX_REFLECTION_ROUNDS', '2'))
     REPORT_AGENT_TEMPERATURE = float(os.environ.get('REPORT_AGENT_TEMPERATURE', '0.5'))
     
     @classmethod
     def validate(cls) -> list[str]:
-        """验证必要配置"""
+        """Validate required configuration."""
         errors: list[str] = []
         if not cls.LLM_API_KEY:
-            errors.append("LLM_API_KEY 未配置")
+            errors.append("LLM_API_KEY is not configured")
         from .services.graph.client import GraphServiceClient, GraphServiceError
 
         try:

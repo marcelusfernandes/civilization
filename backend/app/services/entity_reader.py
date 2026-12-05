@@ -12,15 +12,15 @@ logger = get_logger("civilization.entity_reader")
 
 @dataclass
 class EntityNode:
-    """实体节点数据结构"""
+    """Data for an entity node."""
     uuid: str
     name: str
     labels: List[str]
     summary: str
     attributes: Dict[str, Any]
-    # 相关的边信息
+    # Related edges
     related_edges: List[Dict[str, Any]] = field(default_factory=list)
-    # 相关的其他节点信息
+    # Related nodes
     related_nodes: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -35,7 +35,7 @@ class EntityNode:
         }
 
     def get_entity_type(self) -> Optional[str]:
-        """获取实体类型（排除默认的Entity标签）"""
+        """Return the entity type, excluding the default Entity label."""
         for label in self.labels:
             if label not in ["Entity", "Node"]:
                 return label
@@ -44,7 +44,7 @@ class EntityNode:
 
 @dataclass
 class FilteredEntities:
-    """过滤后的实体集合"""
+    """Collection of filtered entities."""
     entities: List[EntityNode]
     entity_types: Set[str]
     total_count: int
@@ -97,27 +97,27 @@ class EntityReader(ABC):
         enrich_with_edges: bool = True
     ) -> FilteredEntities:
         """
-        筛选出符合预定义实体类型的节点
+        Select nodes with predefined entity types.
 
-        筛选逻辑：
-        - 如果节点的Labels只有一个"Entity"，说明这个实体不符合我们预定义的类型，跳过
-        - 如果节点的Labels包含除"Entity"和"Node"之外的标签，说明符合预定义类型，保留
+        Filtering rules:
+        - Skip nodes whose only label is "Entity".
+        - Keep nodes with a label other than "Entity" and "Node".
 
         Args:
-            graph_id: 图谱ID
-            defined_entity_types: 预定义的实体类型列表（可选，如果提供则只保留这些类型）
-            enrich_with_edges: 是否获取每个实体的相关边信息
+            graph_id: Graph ID.
+            defined_entity_types: Optional list of entity types to keep.
+            enrich_with_edges: Whether to fetch related edges for each entity.
 
         Returns:
-            FilteredEntities: 过滤后的实体集合
+            FilteredEntities: Collection of filtered entities.
         """
-        logger.info(f"开始筛选图谱 {graph_id} 的实体...")
+        logger.info(f"Filtering entities in graph {graph_id}...")
 
-        # 获取所有节点
+        # Fetch all nodes.
         all_nodes = self.get_all_nodes(graph_id)
         total_count = len(all_nodes)
 
-        # 获取所有边（用于后续关联查找）
+        # Fetch all edges for relationship lookups.
         all_edges = self.get_all_edges(graph_id) if enrich_with_edges else []
 
         node_map = {node["uuid"]: node for node in all_nodes}
@@ -129,21 +129,21 @@ class EntityReader(ABC):
             if source != target:
                 incident[target].append(edge)
 
-        # 筛选符合条件的实体
+        # Select matching entities.
         filtered_entities = []
         entity_types_found = set()
 
         for node in all_nodes:
             labels = node.get("labels", [])
 
-            # 筛选逻辑：Labels必须包含除"Entity"和"Node"之外的标签
+            # Require at least one label other than "Entity" and "Node".
             custom_labels = [l for l in labels if l not in ["Entity", "Node"]]
 
             if not custom_labels:
-                # 只有默认标签，跳过
+                # Skip nodes with only default labels.
                 continue
 
-            # 如果指定了预定义类型，检查是否匹配
+            # Check against the predefined types when supplied.
             if defined_entity_types:
                 matching_labels = [l for l in custom_labels if l in defined_entity_types]
                 if not matching_labels:
@@ -154,7 +154,7 @@ class EntityReader(ABC):
 
             entity_types_found.add(entity_type)
 
-            # 创建实体节点对象
+            # Build the entity node.
             entity = EntityNode(
                 uuid=node["uuid"],
                 name=node["name"],
@@ -167,8 +167,8 @@ class EntityReader(ABC):
 
             filtered_entities.append(entity)
 
-        logger.info(f"筛选完成: 总节点 {total_count}, 符合条件 {len(filtered_entities)}, "
-                   f"实体类型: {entity_types_found}")
+        logger.info(f"Entity filtering complete: {total_count} nodes, {len(filtered_entities)} matched, "
+                   f"entity types: {entity_types_found}")
 
         return FilteredEntities(
             entities=filtered_entities,
@@ -184,15 +184,15 @@ class EntityReader(ABC):
         enrich_with_edges: bool = True
     ) -> List[EntityNode]:
         """
-        获取指定类型的所有实体
+        Get all entities of the specified type.
 
         Args:
-            graph_id: 图谱ID
-            entity_type: 实体类型（如 "Student", "PublicFigure" 等）
-            enrich_with_edges: 是否获取相关边信息
+            graph_id: Graph ID.
+            entity_type: Entity type, such as "Student" or "PublicFigure".
+            enrich_with_edges: Whether to fetch related edges.
 
         Returns:
-            实体列表
+            List of entities.
         """
         result = self.filter_defined_entities(
             graph_id=graph_id,
