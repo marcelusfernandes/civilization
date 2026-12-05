@@ -107,7 +107,7 @@ def test_manual_stop_timeout_leaves_monitor_owned_state_stopping(monkeypatch):
     SimulationRunner._graph_memory_enabled.pop("sim-timeout", None)
 
     try:
-        with pytest.raises(TimeoutError, match="仍在停止中"):
+        with pytest.raises(TimeoutError, match="Simulation is still stopping"):
             SimulationRunner.stop_simulation("sim-timeout")
         assert state.runner_status == RunnerStatus.STOPPING
     finally:
@@ -488,3 +488,43 @@ def test_shutdown_drain_failure_remains_failed_and_retryable(monkeypatch):
         SimulationRunner._cleanup_done = False
         SimulationRunner._graph_memory_enabled.pop(simulation_id, None)
         SimulationRunner._manual_stop_requests.discard(simulation_id)
+
+
+def test_legacy_run_state_and_action_log_preserve_saved_content(monkeypatch, tmp_path):
+    simulation_id = "sim-legacy"
+    sim_dir = tmp_path / simulation_id
+    sim_dir.mkdir()
+    monkeypatch.setattr(SimulationRunner, "RUN_STATE_DIR", str(tmp_path))
+    action = {
+        "timestamp": "2025-01-01T00:00:00",
+        "platform": "reddit",
+        "agent_id": 42,
+        "agent_name": "林",
+        "action_type": "CREATE_POST",
+        "action_args": {"content": "明日开通。"},
+    }
+    (sim_dir / "run_state.json").write_text(
+        json.dumps({
+            "runner_status": "failed",
+            "error": "模拟失败",
+            "recent_actions": [dict(action, round_num=1)],
+        }),
+        encoding="utf-8",
+    )
+    (sim_dir / "actions.jsonl").write_text(
+        json.dumps(dict(action, round=1)) + "\n"
+        + json.dumps({"event_type": "simulation_end"}) + "\n",
+        encoding="utf-8",
+    )
+
+    state = SimulationRunner._load_run_state(simulation_id)
+
+    assert state.runner_status == RunnerStatus.FAILED
+    assert state.error == "模拟失败"
+    assert len(state.recent_actions) == 1
+    history = SimulationRunner.get_all_actions(simulation_id)
+    assert history == state.recent_actions
+    assert history[0].agent_id == 42
+    assert history[0].agent_name == "林"
+    assert history[0].action_type == "CREATE_POST"
+    assert history[0].action_args == {"content": "明日开通。"}
