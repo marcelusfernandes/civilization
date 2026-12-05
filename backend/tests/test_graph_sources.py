@@ -68,7 +68,7 @@ def test_invalid_source_does_not_create_project(graph_app, data, error):
     assert ProjectManager.list_projects() == []
 
 
-def test_blank_text_error_is_localized(graph_app):
+def test_blank_text_error_falls_back_to_english(graph_app):
     app, _ = graph_app
     response = post_ontology(app.test_client(), {
         "simulation_requirement": OBJECTIVE,
@@ -77,7 +77,7 @@ def test_blank_text_error_is_localized(graph_app):
     }, locale="zh")
 
     assert response.status_code == 400
-    assert response.json["error"] == "请粘贴源文本后继续。"
+    assert response.json["error"] == "Paste some source text to continue."
 
 
 def test_large_text_request_returns_a_validation_error(graph_app):
@@ -209,7 +209,7 @@ def test_existing_project_metadata_defaults_to_upload():
         ({"scenario": []}, "en",
          "The model couldn't generate a scenario. Try again or edit your simulation requirement."),
         (RuntimeError("private upstream details"), "zh",
-         "模型未能生成情境。请重试或编辑模拟需求。"),
+         "The model couldn't generate a scenario. Try again or edit your simulation requirement."),
     ],
 )
 def test_scenario_failure_can_retry_with_same_objective(
@@ -254,7 +254,7 @@ def test_scenario_failure_can_retry_with_same_objective(
     for messages in model_calls:
         assert messages[1] == {"role": "user", "content": OBJECTIVE}
         assert "hypothetical" in messages[0]["content"]
-        assert ("请使用中文回答。" if locale == "zh" else "Please respond in English.") in messages[0]["content"]
+        assert "Please respond in English." in messages[0]["content"]
     assert ontology_inputs == [{
         "document_texts": [scenario],
         "simulation_requirement": OBJECTIVE,

@@ -25,7 +25,7 @@ import psutil
 
 from ..config import Config
 from ..utils.logger import get_logger
-from ..utils.locale import get_locale, set_locale
+from ..utils.locale import DEFAULT_LOCALE, get_locale, set_locale
 from .graph.client import ProjectGraphClient
 from .graph.lifecycle import is_local_graph
 from .local_graph_memory_updater import LocalGraphMemoryIncomplete, LocalGraphMemoryUpdater
@@ -743,7 +743,7 @@ class SimulationRunner:
     
     @classmethod
     def _monitor_simulation(
-        cls, simulation_id: str, locale: str = 'zh', log_positions: dict[str, int] | None = None,
+        cls, simulation_id: str, locale: str = DEFAULT_LOCALE, log_positions: dict[str, int] | None = None,
     ):
         """监控模拟进程，解析动作日志"""
         set_locale(locale)

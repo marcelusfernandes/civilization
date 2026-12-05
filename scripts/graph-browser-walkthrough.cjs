@@ -4,8 +4,7 @@ const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { setTimeout: sleep } = require('node:timers/promises')
-const en = require(path.join(root, 'locales/en.json'))
-const zh = require(path.join(root, 'locales/zh.json'))
+const strings = require(path.join(root, 'locales/en.json'))
 function fixtureUrl(variable) {
   const value = new URL(process.env[variable])
   assert.equal(value.protocol, 'http:')
@@ -37,7 +36,7 @@ async function until(check) {
   throw new Error('Timed out waiting for fixture state')
 }
 
-async function verifyScenarioRecovery(page, strings) {
+async function verifyScenarioRecovery(page) {
   const objective = page.getByRole('textbox', { name: strings.home.simulationPrompt })
   const scenarioMode = page.getByRole('radio', { name: strings.home.sourcePrompt })
   const start = page.getByRole('button', { name: strings.home.startEngine })
@@ -84,12 +83,21 @@ async function run() {
     args: ['--disable-background-networking']
   })
   try {
-    for (const [lang, strings, enabled] of [['en', en, false], ['zh', zh, true]]) {
+    assert.match(await (await fetch(app)).text(), /<html lang="en">/)
+    const variants = [
+      { name: 'memory-off', enabled: false },
+      { name: 'memory-on', enabled: true, savedLocale: 'zh' },
+      { name: 'regional-chinese', savedLocale: 'zh-CN' },
+      { name: 'invalid-locale', savedLocale: 'invalid' }
+    ]
+    for (const { name, enabled, savedLocale } of variants) {
       const context = await browser.newContext({
         viewport: { width: 1440, height: 1000 },
         serviceWorkers: 'block'
       })
-      await context.addInitScript(lang => localStorage.setItem('locale', lang), lang)
+      if (savedLocale !== undefined) {
+        await context.addInitScript(locale => localStorage.setItem('locale', locale), savedLocale)
+      }
       await context.route('**/*', route => {
         const { origin } = new URL(route.request().url())
         if (origin === app || origin === api) return route.continue()
@@ -99,9 +107,22 @@ async function run() {
       page.setDefaultTimeout(45000)
       const pageErrors = []
       page.on('pageerror', error => pageErrors.push(error.message))
+      const initialRequest = page.waitForRequest(request =>
+        request.url() === api + '/api/graph/project/legacy'
+      )
       await page.goto(app)
-      await verifyScenarioRecovery(page, strings)
-      console.log(lang + ': scenario failure, objective retention, retry and reopening passed')
+      await page.getByRole('button', { name: strings.home.startEngine }).waitFor()
+      assert.equal(await (await initialRequest).headerValue('accept-language'), 'en')
+      assert.equal(await page.locator('.language-switcher').count(), 0)
+      assert.equal(await page.locator('html').getAttribute('lang'), 'en')
+      assert.equal(await page.evaluate(() => localStorage.getItem('locale')), 'en')
+      if (enabled === undefined) {
+        assert.deepEqual(pageErrors, [])
+        await context.close()
+        continue
+      }
+      await verifyScenarioRecovery(page)
+      console.log(name + ': scenario failure, objective retention, retry and reopening passed')
       await page.goto(app)
       const region = enabled ? 'south' : 'north'
       await page.locator('input[type=file]').setInputFiles(path.join(root, 'tests', 'fixtures', 'graph-collaboration-' + region + '.txt'))
@@ -109,7 +130,7 @@ async function run() {
       fs.writeFileSync(state + '/fail-next-append', '')
       await page.getByRole('button', { name: strings.home.startEngine }).click()
       await page.getByRole('alert').filter({ hasText: strings.graphServiceErrors.graph_timeout }).waitFor()
-      console.log(lang + ': localized failure displayed')
+      console.log(name + ': localized failure displayed')
       fs.writeFileSync(state + '/pause-second-append', '')
       const retryResponse = page.waitForResponse(resp => resp.url().endsWith('/api/graph/build') && resp.request().method() === 'POST')
       await page.getByRole('button', { name: strings.step1.retryBuild }).click()
@@ -121,7 +142,7 @@ async function run() {
       const resumed = (await (await resumedResponse).json()).data
       assert.equal(resumed.reused, true)
       assert.equal(resumed.task_id, retry.task_id)
-      console.log(lang + ': resumed active task')
+      console.log(name + ': resumed active task')
       fs.unlinkSync(state + '/pause-second-append')
       fs.unlinkSync(state + '/second-append-reached')
 
@@ -137,7 +158,7 @@ async function run() {
       await setup.click()
       const memory = page.getByRole('checkbox', { name: strings.step2.graphMemoryUpdate })
       await memory.waitFor()
-      console.log(lang + ': rounds and memory settings displayed')
+      console.log(name + ': rounds and memory settings displayed')
       assert.equal(await memory.isChecked(), true)
       if (!enabled) await memory.uncheck()
       await page.getByText(strings.step2.customToggle, { exact: true }).click()
@@ -148,7 +169,7 @@ async function run() {
       await profile.click()
       await page.locator('.profile-modal').getByText('Synthetic profile bio', { exact: true }).waitFor()
       await page.locator('.profile-modal .close-btn').click()
-      console.log(lang + ': synthetic profile opened')
+      console.log(name + ': synthetic profile opened')
       const before = (await episodes()).filter(row => row.activity).length
       const id = new URL(page.url()).pathname.split('/')[2]
       const pause = state + '/pause-activity-' + id + '-twitter'
@@ -176,13 +197,13 @@ async function run() {
         await report.evaluate(button => button.click())
         assert.equal(page.url(), previousUrl)
         fs.unlinkSync(pause)
-        console.log(lang + ': report button disabled during final activity drain')
+        console.log(name + ': report button disabled during final activity drain')
       }
       await until(async () => await report.isEnabled())
       const terminal = (await (await fetch(api + '/api/simulation/' + id + '/run-status')).json()).data
       assert.equal(terminal.runner_status, 'completed')
       const after = (await episodes()).filter(row => row.activity).length
-      console.log(lang + ': activity episode delta ' + (after - before))
+      console.log(name + ': activity episode delta ' + (after - before))
       assert.equal(after - before, enabled ? 2 : 0)
       await report.click()
       await page.waitForURL('**/report/*', { timeout: 45000 })
@@ -240,16 +261,16 @@ async function run() {
             for (const row of expected) if (row[field]) {
               await panel.locator('.evidence-details').filter({ hasText: row[field] }).first().waitFor()
             }
-            console.log(lang + ': ' + title + ' ' + expected.length)
+            console.log(name + ': ' + title + ' ' + expected.length)
           }
           await panel.getByRole('button', { name: interpolate(strings.step4.tabActiveFacts, current.length), exact: true }).click()
         }
         await panel.scrollIntoViewIfNeeded()
-        await page.screenshot({ path: path.join(screenshots, lang + '-' + tool + '.png') })
+        await page.screenshot({ path: path.join(screenshots, name + '-' + tool + '.png') })
         await result.getByRole('button', { name: strings.step4.rawOutput, exact: true }).click()
         assert.equal(await result.locator('.result-raw pre').textContent(), raw)
         await result.getByRole('button', { name: strings.step4.structuredView, exact: true }).click()
-        console.log(lang + ': ' + tool + ' ' + current.length + ' current facts, translated labels, and verbatim Raw Output')
+        console.log(name + ': ' + tool + ' ' + current.length + ' current facts, translated labels, and verbatim Raw Output')
       }
       await page.getByRole('button', { name: strings.step4.goToInteraction }).click()
       await page.waitForURL('**/interaction/' + reportId)
@@ -269,7 +290,7 @@ async function run() {
       await page.locator('.chat-message.user .message-text').getByText(question, { exact: true }).waitFor()
       await page.locator('.chat-message.assistant .message-text').getByText(expectedAnswer, { exact: true }).waitFor()
       assert.deepEqual(pageErrors, [])
-      await page.screenshot({ path: path.join(screenshots, lang + '-completed-follow-up.png') })
+      await page.screenshot({ path: path.join(screenshots, name + '-completed-follow-up.png') })
 
       const closed = await jsonResponse(await fetch(api + '/api/simulation/close-env', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -277,7 +298,7 @@ async function run() {
       }))
       assert.equal(closed.data.result.fixture_closed, true)
       await context.close()
-      console.log(lang + ': build retry, reload, memory ' + (enabled ? 'on' : 'off') + ', report and follow-up passed')
+      console.log(name + ': build retry, reload, memory ' + (enabled ? 'on' : 'off') + ', report and follow-up passed')
     }
   } finally {
     await browser.close()

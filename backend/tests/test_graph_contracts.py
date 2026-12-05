@@ -85,15 +85,9 @@ def graph_http(monkeypatch, tmp_path):
     return app.test_client()
 
 
-@pytest.mark.parametrize(
-    ("locale", "message"),
-    [
-        ("en", "The private graph service or Neo4j is unavailable."),
-        ("zh", "私有图谱服务或 Neo4j 不可用。"),
-    ],
-)
+@pytest.mark.parametrize("locale", [None, "en", "zh", "zh-CN", "unsupported", "es", "zh-CN,zh;q=0.9"])
 def test_graph_inspector_explains_unavailable_runtime(
-    contract, graph_http, tmp_path, monkeypatch, locale, message
+    contract, graph_http, tmp_path, monkeypatch, locale
 ):
     project = contract["projects"][0]
     _write_project(tmp_path, project)
@@ -102,13 +96,12 @@ def test_graph_inspector_explains_unavailable_runtime(
         raise GraphServiceError("Unavailable", code="graph_unavailable")
 
     monkeypatch.setattr(graph_api, "_local_graph_client", unavailable)
-    response = graph_http.get(
-        f'/api/graph/data/{project["graph_id"]}', headers={"Accept-Language": locale}
-    )
+    headers = {"Accept-Language": locale} if locale is not None else {}
+    response = graph_http.get(f'/api/graph/data/{project["graph_id"]}', headers=headers)
 
     assert response.status_code == 503
     assert response.json["code"] == "graph_unavailable"
-    assert response.json["error"].startswith(message)
+    assert response.json["error"].startswith("The private graph service or Neo4j is unavailable.")
 
 
 def test_document_chunks_and_ingestion_identity(contract):

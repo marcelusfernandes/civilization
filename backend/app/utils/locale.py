@@ -3,6 +3,8 @@ import os
 import threading
 from flask import request, has_request_context
 
+DEFAULT_LOCALE = 'en'
+
 _thread_local = threading.local()
 
 _locales_dir = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'locales')
@@ -14,27 +16,30 @@ with open(os.path.join(_locales_dir, 'languages.json'), 'r', encoding='utf-8') a
 # Load translation files
 _translations = {}
 for filename in os.listdir(_locales_dir):
-    if filename.endswith('.json') and filename != 'languages.json':
+    if filename.endswith('.json') and filename[:-5] in _languages:
         locale_name = filename[:-5]
         with open(os.path.join(_locales_dir, filename), 'r', encoding='utf-8') as f:
             _translations[locale_name] = json.load(f)
 
 
+def _normalize_locale(locale: str | None) -> str:
+    return locale if locale in _translations else DEFAULT_LOCALE
+
+
 def set_locale(locale: str):
     """Set locale for current thread. Call at the start of background threads."""
-    _thread_local.locale = locale
+    _thread_local.locale = _normalize_locale(locale)
 
 
 def get_locale() -> str:
     if has_request_context():
-        raw = request.headers.get('Accept-Language', 'zh')
-        return raw if raw in _translations else 'zh'
-    return getattr(_thread_local, 'locale', 'zh')
+        return _normalize_locale(request.headers.get('Accept-Language'))
+    return getattr(_thread_local, 'locale', DEFAULT_LOCALE)
 
 
 def t(key: str, **kwargs) -> str:
     locale = get_locale()
-    messages = _translations.get(locale, _translations.get('zh', {}))
+    messages = _translations[locale]
 
     value = messages
     for part in key.split('.'):
@@ -44,8 +49,8 @@ def t(key: str, **kwargs) -> str:
             value = None
             break
 
-    if value is None:
-        value = _translations.get('zh', {})
+    if value is None and locale != DEFAULT_LOCALE:
+        value = _translations[DEFAULT_LOCALE]
         for part in key.split('.'):
             if isinstance(value, dict):
                 value = value.get(part)
@@ -65,5 +70,5 @@ def t(key: str, **kwargs) -> str:
 
 def get_language_instruction() -> str:
     locale = get_locale()
-    lang_config = _languages.get(locale, _languages.get('zh', {}))
-    return lang_config.get('llmInstruction', '请使用中文回答。')
+    lang_config = _languages[locale]
+    return lang_config.get('llmInstruction', _languages[DEFAULT_LOCALE]['llmInstruction'])
