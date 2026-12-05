@@ -3,7 +3,7 @@ from hashlib import sha256
 from threading import Event
 from time import sleep
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 from flask import Flask
@@ -11,7 +11,7 @@ from flask import Flask
 from app.api import simulation as api
 from app.services.graph.client import GraphServiceError
 from app.services.graph_memory_manager import GraphMemoryManager
-from app.services.graph_sync import GraphSync, _receipt, reconcile
+from app.services.graph_sync import GraphSync, reconcile
 from app.services.local_graph_memory_updater import LocalGraphMemoryIncomplete, LocalGraphMemoryUpdater
 from app.services.simulation_runner import RunnerStatus, SimulationRunner, SimulationRunState
 
@@ -59,6 +59,7 @@ class Receipts:
         self.run_id = uuid4().hex
         self.receipts = {}
         self.written = []
+        self.payloads = []
         self.group = "civ_" + sha256(self.graph_id.encode()).hexdigest()
 
     def ingest(self, operation, payload):
@@ -67,11 +68,28 @@ class Receipts:
         if operation == "activity_status":
             return {"run_id": self.run_id, "receipts": dict(self.receipts)}
         assert operation == "append_activity"
-        uid, digest = _receipt(self.group, payload)
-        assert uid not in self.receipts
-        self.receipts[uid] = digest
-        self.written.append(uid)
+        uid = str(uuid5(NAMESPACE_URL, f"civilization:activity:{self.group}:{payload['activity_id']}"))
+        canonical = json.dumps(
+            [payload[key] for key in ("simulation_id", "run_id", "platform", "text", "reference_time")],
+            separators=(",", ":"), allow_nan=False,
+        )
+        digest = sha256(canonical.encode("utf-8")).hexdigest()
+        if uid in self.receipts:
+            assert self.receipts[uid] == digest
+        else:
+            self.receipts[uid] = digest
+            self.written.append(uid)
+            self.payloads.append(payload)
         return {"episode_uuid": uid}
+
+
+def append_historical_post(client, writer, index, position, platform="twitter"):
+    activity = writer.make_activity(action(index), platform, position)
+    activity["text"] = (
+        f"[2025-01-01T02:00:0{index}+00:00] [{platform} round {index}] "
+        f"Synthetic: 发布了一条帖子：「Olá {index}」"
+    )
+    client.ingest("append_activity", activity)
 
 
 @pytest.fixture
@@ -92,7 +110,7 @@ def run(tmp_path, monkeypatch):
         for i in range(3):
             writer.track_action(action(i), "twitter", log.tell())
             if i == 0:
-                client.ingest("append_activity", writer.make_activity(action(i), "twitter", log.tell()))
+                append_historical_post(client, writer, i, log.tell())
             log.write((json.dumps(action(i), ensure_ascii=False) + "\r\n").encode())
         log.write(b'{"event_type":"simulation_end","total_actions":3}\n')
     state = SimulationRunState(
@@ -102,6 +120,7 @@ def run(tmp_path, monkeypatch):
         graph_sync=GraphSync(client.run_id, {"twitter": start}, 3, 1, True, log_digests=writer.log_digests),
     )
     client.written.clear()
+    client.payloads.clear()
     SimulationRunner._save_run_state(state)
     return directory, state, client
 
@@ -109,21 +128,33 @@ def run(tmp_path, monkeypatch):
 def test_reconcile_skips_committed_rows_and_survives_lost_reply(run):
     directory, state, client = run
     ingest = client.ingest
+    historical = dict(client.receipts)
+    attempts = []
 
     def ambiguous(operation, payload):
         response = ingest(operation, payload)
         if operation == "append_activity":
-            raise GraphServiceError("lost", status=409)
+            attempts.append(payload)
+            raise GraphServiceError("lost", status=504)
         return response
 
     client.ingest = ambiguous
     with pytest.raises(GraphServiceError):
         reconcile(directory, state, client, SimulationRunner._save_run_state)
+    assert len(attempts) == LocalGraphMemoryUpdater.ATTEMPTS
+    assert all(payload == attempts[0] for payload in attempts)
     client.ingest = ingest
     restored = SimulationRunner._load_run_state("sim_test")
     reconcile(directory, restored, client, SimulationRunner._save_run_state)
     assert restored.graph_sync.committed == 3
     assert len(client.written) == 2
+    assert {
+        uid: client.receipts[uid] for uid in historical
+    } == historical
+    assert [payload["text"] for payload in client.payloads] == [
+        f'[2025-01-01T02:00:0{i}+00:00] [twitter round {i}] Synthetic: Published a post: "Olá {i}"'
+        for i in (1, 2)
+    ]
     assert "graph_sync_checkpoint" not in restored.to_dict()
     assert client.run_id not in json.dumps(restored.to_dict())
 
@@ -160,9 +191,11 @@ def test_legacy_run_discovers_namespace_and_skips_every_verified_action(run):
     client.receipts.clear()
     with log.open("rb") as stream:
         for index in range(3):
-            client.ingest("append_activity", writer.make_activity(action(index), "twitter", stream.tell()))
+            append_historical_post(client, writer, index, stream.tell())
             stream.readline()
     client.written.clear()
+    client.payloads.clear()
+    historical = dict(client.receipts)
     state.graph_sync = None
     state.error = "Graph memory finalization failed: activity drain timed out"
     SimulationRunner._save_run_state(state)
@@ -171,6 +204,7 @@ def test_legacy_run_discovers_namespace_and_skips_every_verified_action(run):
     reconcile(directory, restored, client, SimulationRunner._save_run_state)
     assert restored.graph_sync.committed == 3
     assert restored.graph_sync.run_id == client.run_id
+    assert client.receipts == historical
     assert not client.written
 
 
@@ -220,4 +254,83 @@ def test_resume_route_claims_once_and_publishes_verified_result(run, monkeypatch
     assert not restored.graph_memory_incomplete
     assert restored.to_dict()["graph_sync"]["pending"] == 0
     assert http.post("/sim_test").status_code == 409
+    assert len(client.written) == 2
+
+
+def test_mixed_platform_replay_preserves_receipts_and_orders_new_actions(tmp_path):
+    client = Receipts()
+    writer = LocalGraphMemoryUpdater(client, "sim_test")
+    writer.run_id = client.run_id
+    reddit_action = action(0) | {
+        "action_type": "CREATE_COMMENT",
+        "agent_name": "Zoë 山",
+        "action_args": {"content": "Concordo 😊", "post_content": "Texto base", "post_author_name": "João"},
+    }
+    unknown_action = action(4) | {"action_type": "SYNTHETIC_ACTION"}
+    platform_rows = {
+        "twitter": [action(3), unknown_action],
+        "reddit": [reddit_action, action(1), action(2)],
+    }
+    for platform, rows in platform_rows.items():
+        folder = tmp_path / platform
+        folder.mkdir()
+        with (folder / "actions.jsonl").open("wb") as log:
+            for data in rows:
+                position = log.tell()
+                writer.track_action(data, platform, position)
+                if data is reddit_action:
+                    client.ingest("append_activity", writer.make_activity(data, platform, position))
+                elif data is unknown_action:
+                    payload = writer.make_activity(data, platform, position)
+                    payload["text"] = (
+                        "[2025-01-01T02:00:04+00:00] [twitter round 4] "
+                        "Synthetic: 执行了SYNTHETIC_ACTION操作"
+                    )
+                    client.ingest("append_activity", payload)
+                elif data["round"] == 2:
+                    append_historical_post(client, writer, 2, position, platform)
+                log.write((json.dumps(data, ensure_ascii=False) + "\n").encode("utf-8"))
+            log.write(b'{"event_type":"simulation_end"}\n')
+
+    receipts_before = dict(client.receipts)
+    assert client.payloads[1]["text"].endswith('Zoë 山: Commented on João\'s post "Texto base": "Concordo 😊"')
+    client.payloads.clear()
+    state = SimulationRunState(
+        "sim_test", twitter_completed=True, twitter_actions_count=2,
+        reddit_completed=True, reddit_actions_count=3, graph_memory_incomplete=True,
+        graph_sync=GraphSync(client.run_id, {}, 5, 2, True, log_digests=writer.log_digests),
+    )
+    reconcile(tmp_path, state, client, lambda _: None)
+    assert state.graph_sync.committed == 5
+    assert {uid: client.receipts[uid] for uid in receipts_before} == receipts_before
+    assert [(row["platform"], row["reference_time"], row["text"]) for row in client.payloads] == [
+        ("reddit", "2025-01-01T02:00:01+00:00", '[2025-01-01T02:00:01+00:00] [reddit round 1] Synthetic: Published a post: "Olá 1"'),
+        ("twitter", "2025-01-01T02:00:03+00:00", '[2025-01-01T02:00:03+00:00] [twitter round 3] Synthetic: Published a post: "Olá 3"'),
+    ]
+    reconcile(tmp_path, state, client, lambda _: None)
+    assert len(client.payloads) == 2
+
+
+def test_resume_keeps_reporting_blocked_if_final_receipts_change(run, monkeypatch):
+    _, state, client = run
+    monkeypatch.setattr(SimulationRunner, "_sync_simulation_status", lambda *args: None)
+    original = client.ingest
+
+    def corrupt_final_status(operation, payload):
+        result = original(operation, payload)
+        if operation == "activity_status" and client.written:
+            uid = next(iter(result["receipts"]))
+            result["receipts"][uid] = "unrecognized receipt"
+        return result
+
+    client.ingest = corrupt_final_status
+    SimulationRunner._resume_graph_worker(state, client)
+    assert state.runner_status == RunnerStatus.FAILED
+    assert state.graph_memory_incomplete
+    assert "final receipt verification failed" in state.error
+
+    client.ingest = original
+    SimulationRunner._resume_graph_worker(state, client)
+    assert state.runner_status == RunnerStatus.COMPLETED
+    assert not state.graph_memory_incomplete
     assert len(client.written) == 2

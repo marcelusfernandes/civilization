@@ -89,8 +89,6 @@ class LocalGraphMemoryUpdater:
                 timestamp=timestamp.isoformat(),
             )
             text = activity.to_episode_text()
-            if not 0 < len(text.encode("utf-8")) <= self.MAX_TEXT_BYTES:
-                raise ValueError
         except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
             raise LocalGraphMemoryIncomplete("invalid activity log entry") from None
         return {
@@ -102,6 +100,14 @@ class LocalGraphMemoryUpdater:
             "reference_time": timestamp.isoformat(),
         }
 
+    def validate_activity_text(self, activity: dict):
+        try:
+            if 0 < len(activity["text"].encode("utf-8")) <= self.MAX_TEXT_BYTES:
+                return
+        except UnicodeEncodeError:
+            pass
+        raise LocalGraphMemoryIncomplete("invalid activity log entry")
+
     def add_activity_from_dict(self, data: dict, platform: str, *, position: int):
         if not self.eligible(data):
             return
@@ -111,6 +117,7 @@ class LocalGraphMemoryUpdater:
             return
         try:
             activity = self.make_activity(data, platform, position)
+            self.validate_activity_text(activity)
         except LocalGraphMemoryIncomplete:
             self._producer_error = "invalid activity log entry"
             return

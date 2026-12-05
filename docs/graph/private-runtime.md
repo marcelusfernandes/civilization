@@ -235,6 +235,14 @@ conflicting receipts and changed graphs block recovery. A failed run retains
 `graph_memory_incomplete: true` and reporting remains blocked until verification
 succeeds. A recovered run does not reopen the interview environment.
 
+Keep the original platform action logs, including their byte offsets, timestamps,
+names and action arguments. Keep the simulation's saved checkpoint and existing
+graph receipts. Recovery can reproduce the exact pre-English activity wording
+and punctuation to verify an existing receipt. Verified receipts and graph
+episodes remain intact. New episodes use English descriptions, including missing
+actions recovered into a run with historical receipts. Names, quoted content and
+other activity data come from the original logs.
+
 ## Synthetic walkthrough
 
 Use a disposable checkout with no `.env`, `backend/.env` or
