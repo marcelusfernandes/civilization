@@ -4,7 +4,6 @@
     <nav class="navbar">
       <div class="nav-brand">CIVILIZATION</div>
       <div class="nav-links">
-        <LanguageSwitcher />
         <a href="https://github.com/marcelusfernandes/civilization" target="_blank" rel="noopener noreferrer" class="github-link">
           {{ $t('nav.visitGithub') }} <span class="arrow">↗</span>
         </a>
@@ -278,7 +277,6 @@ import { listLegacyProjects } from '../api/graph'
 import { useRouter } from 'vue-router'
 import { getPendingUpload, setPendingUpload } from '../store/pendingUpload'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
-import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 
 const router = useRouter()
 const legacyProjects = ref([])

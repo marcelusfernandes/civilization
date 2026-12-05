@@ -1,5 +1,5 @@
 import axios from 'axios'
-import i18n from '../i18n'
+import { DEFAULT_LOCALE } from '../i18n'
 
 // 创建axios实例
 const service = axios.create({
@@ -13,7 +13,7 @@ const service = axios.create({
 // 请求拦截器
 service.interceptors.request.use(
   config => {
-    config.headers['Accept-Language'] = i18n.global.locale.value
+    config.headers['Accept-Language'] = DEFAULT_LOCALE
     return config
   },
   error => {
