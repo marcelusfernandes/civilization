@@ -1,6 +1,6 @@
 <template>
   <div class="home-container">
-    <!-- 顶部导航栏 -->
+    <!-- Top navigation -->
     <nav class="navbar">
       <div class="nav-brand">CIVILIZATION</div>
       <div class="nav-links">
@@ -11,7 +11,7 @@
     </nav>
 
     <div class="main-content">
-      <!-- 上半部分：Hero 区域 -->
+      <!-- Hero -->
       <section class="hero-section">
         <div class="hero-left">
           <div class="tag-row">
@@ -26,7 +26,7 @@
           
           <div class="hero-desc">
             <p>
-              <i18n-t keypath="home.heroDesc" tag="span">
+              <i18n-t keypath="home.heroDesc" tag="span" scope="global">
                 <template #brand><span class="highlight-bold">{{ $t('home.heroDescBrand') }}</span></template>
                 <template #agentScale><span class="highlight-orange">{{ $t('home.heroDescAgentScale') }}</span></template>
                 <template #optimalSolution><span class="highlight-code">{{ $t('home.heroDescOptimalSolution') }}</span></template>
@@ -41,7 +41,7 @@
         </div>
         
         <div class="hero-right">
-          <!-- Logo 区域 -->
+          <!-- Logo -->
           <div class="logo-container">
             <img src="/civilization.svg" alt="Civilization" class="hero-logo" />
           </div>
@@ -52,9 +52,9 @@
         </div>
       </section>
 
-      <!-- 下半部分：双栏布局 -->
+      <!-- Two-column layout -->
       <section class="dashboard-section">
-        <!-- 左栏：状态与步骤 -->
+        <!-- Left column: status and workflow -->
         <div class="left-panel">
           <div class="panel-header">
             <span class="status-dot">■</span> {{ $t('home.systemStatus') }}
@@ -65,7 +65,7 @@
             {{ $t('home.systemReadyDesc') }}
           </p>
           
-          <!-- 数据指标卡片 -->
+          <!-- Metric cards -->
           <div class="metrics-row">
             <div class="metric-card">
               <div class="metric-value">{{ $t('home.metricLowCost') }}</div>
@@ -77,7 +77,7 @@
             </div>
           </div>
 
-          <!-- 项目模拟步骤介绍 (新增区域) -->
+          <!-- Simulation workflow -->
           <div class="steps-container">
             <div class="steps-header">
                <span class="diamond-icon">◇</span> {{ $t('home.workflowSequence') }}
@@ -122,7 +122,7 @@
           </div>
         </div>
 
-        <!-- 右栏：交互控制台 -->
+        <!-- Right column: input console -->
         <div class="right-panel">
           <form class="console-box" novalidate @submit.prevent="startSimulation">
             <div class="console-section">
@@ -209,12 +209,12 @@
               <p v-else class="source-hint">{{ $t('home.sourcePromptHint') }}</p>
             </div>
 
-            <!-- 分割线 -->
+            <!-- Divider -->
             <div class="console-divider">
               <span>{{ $t('home.inputParams') }}</span>
             </div>
 
-            <!-- 输入区域 -->
+            <!-- Input area -->
             <div class="console-section">
               <div class="console-header">
                 <label for="simulation-requirement">{{ $t('home.simulationPrompt') }}</label>
@@ -235,7 +235,7 @@
               </div>
             </div>
 
-            <!-- 启动按钮 -->
+            <!-- Start button -->
             <div class="console-section btn-section">
               <p v-if="validationError" id="source-form-error" class="validation-error" role="alert">
                 {{ $t(validationError) }}
@@ -254,7 +254,7 @@
         </div>
       </section>
 
-      <!-- 历史项目数据库 -->
+      <!-- Project history -->
       <section v-if="legacyProjects.length || legacyError" class="legacy-projects">
         <h2>{{ $t('legacyRecovery.projects') }}</h2>
         <p v-if="legacyError" role="alert">{{ $t('legacyRecovery.listFailed') }}</p>
@@ -297,12 +297,12 @@ const sourceText = ref(draft?.get('source_text') ?? '')
 const simulationRequirement = ref(draft?.get('simulation_requirement') ?? '')
 const files = ref(draft?.getAll('files') ?? [])
 
-// 状态
+// State
 const loading = ref(false)
 const submitAttempted = ref(false)
 const isDragOver = ref(false)
 
-// 文件输入引用
+// File input reference
 const fileInput = ref(null)
 
 const validationError = computed(() => {
@@ -313,20 +313,20 @@ const validationError = computed(() => {
   return ''
 })
 
-// 触发文件选择
+// Open the file picker
 const triggerFileInput = () => {
   if (!loading.value) {
     fileInput.value?.click()
   }
 }
 
-// 处理文件选择
+// Handle selected files
 const handleFileSelect = (event) => {
   const selectedFiles = Array.from(event.target.files)
   addFiles(selectedFiles)
 }
 
-// 处理拖拽相关
+// Handle drag and drop
 const handleDragOver = (e) => {
   if (!loading.value) {
     isDragOver.value = true
@@ -345,7 +345,7 @@ const handleDrop = (e) => {
   addFiles(droppedFiles)
 }
 
-// 添加文件
+// Add files
 const addFiles = (newFiles) => {
   const validFiles = newFiles.filter(file => {
     const ext = file.name.split('.').pop().toLowerCase()
@@ -354,12 +354,12 @@ const addFiles = (newFiles) => {
   files.value.push(...validFiles)
 }
 
-// 移除文件
+// Remove a file
 const removeFile = (index) => {
   files.value.splice(index, 1)
 }
 
-// 滚动到底部
+// Scroll to the bottom
 const scrollToBottom = () => {
   window.scrollTo({
     top: document.body.scrollHeight,
@@ -367,7 +367,7 @@ const scrollToBottom = () => {
   })
 }
 
-// 开始模拟 - 立即跳转，API调用在Process页面进行
+// Navigate immediately and make API requests on the project page
 const startSimulation = async () => {
   submitAttempted.value = true
   if (validationError.value || loading.value) return
@@ -402,7 +402,7 @@ const startSimulation = async () => {
 .legacy-projects li { margin-block: 8px; }
 .legacy-projects a { color: inherit; }
 
-/* 全局变量与重置 */
+/* Global variables and reset */
 .home-container {
   --black: #000000;
   --white: #FFFFFF;
@@ -411,19 +411,18 @@ const startSimulation = async () => {
   --gray-text: #666666;
   --border: #E5E5E5;
   /* 
-    使用 Space Grotesk 作为主要标题字体，JetBrains Mono 作为代码/标签字体
-    确保已在 index.html 引入这些 Google Fonts 
+    Use Space Grotesk for headings and JetBrains Mono for code and labels.
+    The fonts are loaded in index.html.
   */
   --font-mono: 'JetBrains Mono', monospace;
-  --font-sans: 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
-  --font-cn: 'Noto Sans SC', system-ui, sans-serif;
+  --font-sans: 'Space Grotesk', system-ui, sans-serif;
   min-height: 100vh;
   background: var(--white);
   font-family: var(--font-sans);
   color: var(--black);
 }
 
-/* 顶部导航 */
+/* Top navigation */
 .navbar {
   height: 60px;
   background: var(--black);
@@ -472,14 +471,14 @@ const startSimulation = async () => {
   font-family: sans-serif;
 }
 
-/* 主要内容区 */
+/* Main content */
 .main-content {
   max-width: 1400px;
   margin: 0 auto;
   padding: 60px 40px;
 }
 
-/* Hero 区域 */
+/* Hero */
 .hero-section {
   display: flex;
   justify-content: space-between;
@@ -632,7 +631,7 @@ const startSimulation = async () => {
   border-color: var(--orange);
 }
 
-/* Dashboard 双栏布局 */
+/* Two-column dashboard */
 .dashboard-section {
   display: flex;
   gap: 60px;
@@ -647,7 +646,7 @@ const startSimulation = async () => {
   flex-direction: column;
 }
 
-/* 左侧面板 */
+/* Left panel */
 .left-panel {
   flex: 0.8;
 }
@@ -703,7 +702,7 @@ const startSimulation = async () => {
   color: #999;
 }
 
-/* 项目模拟步骤介绍 */
+/* Simulation workflow */
 .steps-container {
   border: 1px solid var(--border);
   padding: 30px;
@@ -759,14 +758,14 @@ const startSimulation = async () => {
   color: var(--gray-text);
 }
 
-/* 右侧交互控制台 */
+/* Right input console */
 .right-panel {
   flex: 1.2;
 }
 
 .console-box {
-  border: 1px solid #CCC; /* 外部实线 */
-  padding: 8px; /* 内边距形成双重边框感 */
+  border: 1px solid #CCC; /* Outer border */
+  padding: 8px; /* Padding for a double-border effect */
 }
 
 .console-section {
@@ -986,7 +985,7 @@ const startSimulation = async () => {
   overflow: hidden;
 }
 
-/* 可点击状态（非禁用） */
+/* Enabled state */
 .start-engine-btn:not(:disabled) {
   background: var(--black);
   border: 1px solid var(--black);
@@ -1011,7 +1010,7 @@ const startSimulation = async () => {
   border: 1px solid #E5E5E5;
 }
 
-/* 引导动画：微妙的边框脉冲 */
+/* Subtle border pulse */
 @keyframes pulse-border {
   0% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.2); }
   70% { box-shadow: 0 0 0 6px rgba(0, 0, 0, 0); }
@@ -1034,7 +1033,7 @@ const startSimulation = async () => {
   .console-section textarea { padding-bottom: 36px; }
 }
 
-/* 响应式适配 */
+/* Responsive layout */
 @media (max-width: 1024px) {
   .dashboard-section {
     flex-direction: column;

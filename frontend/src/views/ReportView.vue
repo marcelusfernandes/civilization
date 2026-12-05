@@ -48,7 +48,7 @@
         />
       </div>
 
-      <!-- Right Panel: Step4 报告生成 -->
+      <!-- Right panel: step 4, report generation -->
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <Step4Report
           v-if="reportLoaded"
@@ -84,7 +84,7 @@ const props = defineProps({
   reportId: String
 })
 
-// Layout State - 默认切换到工作台视角
+// Open in the workbench layout by default
 const viewMode = ref('workbench')
 
 // Data State
@@ -215,7 +215,7 @@ watch(currentReportId, loadReportData, { immediate: true })
   flex-direction: column;
   background: #FFF;
   overflow: hidden;
-  font-family: 'Space Grotesk', 'Noto Sans SC', system-ui, sans-serif;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
 }
 
 /* Header */
